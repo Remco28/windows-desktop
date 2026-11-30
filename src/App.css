@@ -5,6 +5,7 @@
   flex-direction: column;
   background: var(--desk-bg);
   color: var(--ink);
+  user-select: none;
 }
 
 .desk-loading {
@@ -99,6 +100,12 @@
   justify-content: center;
   padding-bottom: var(--space-2);
   pointer-events: none;
+  transition: border-color var(--duration-short) ease, background var(--duration-short) ease;
+}
+
+.landing-zone.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .landing-zone-label {
@@ -109,6 +116,39 @@
 /* ---------- Stacks ---------- */
 .desk-stack {
   position: absolute;
+  left: 0;
+  top: 0;
+  cursor: grab;
+  will-change: transform;
+}
+
+.desk-stack.is-dragging {
+  cursor: grabbing;
+}
+
+.desk-stack.is-focused {
+  cursor: default;
+}
+
+.desk-stack.is-drop-target .stack-label-bar {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.stack-drop-pill {
+  position: absolute;
+  top: -64px;
+  left: 0;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: #FFFFFF;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 520;
+  box-shadow: var(--card-shadow);
 }
 
 .stack-label-bar {
@@ -125,7 +165,14 @@
   align-items: center;
   gap: var(--space-2);
   white-space: nowrap;
-  z-index: 50;
+  z-index: 60;
+  cursor: grab;
+  transition: border-color var(--duration-short) ease, box-shadow var(--duration-short) ease;
+}
+
+.desk-stack.is-focused .stack-label-bar {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .stack-color-edge {
@@ -141,14 +188,108 @@
   color: var(--ink);
 }
 
+.stack-label-input {
+  width: 144px;
+  height: 20px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent);
+  background: var(--card-bg);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  user-select: text;
+}
+
+.stack-label-input:focus {
+  outline: none;
+}
+
 .stack-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   font-size: var(--text-caption);
   color: var(--muted);
+}
+
+/* Focus Toolbar (Option A) */
+.stack-focus-bar {
+  position: absolute;
+  top: -68px;
+  left: 0;
+  height: var(--control-height);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--card-shadow-lift);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  white-space: nowrap;
+  z-index: 300;
+}
+
+.stack-color-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding-right: var(--space-1);
+}
+
+.color-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: var(--radius-pill);
+  border: 2px solid transparent;
+  padding: 0;
+  cursor: pointer;
+  transition: transform var(--duration-short) ease;
+}
+
+.color-dot:hover {
+  transform: scale(1.12);
+}
+
+.color-dot.is-active {
+  border-color: var(--ink);
+}
+
+.toolbar-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+  margin: 0 var(--space-1);
+}
+
+.stack-mini-btn {
+  height: 24px;
+  padding: 0 var(--space-2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  cursor: pointer;
+  transition: background var(--duration-short) ease;
+}
+
+.stack-mini-btn:hover {
+  background: var(--surface-hover);
 }
 
 /* ---------- Cards ---------- */
 .desk-card {
   position: absolute;
+  left: 0;
+  top: 0;
   width: 140px;
   height: 156px;
   border-radius: var(--radius-md);
@@ -157,8 +298,9 @@
   box-shadow: var(--card-shadow);
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: visible;
   cursor: grab;
+  will-change: transform;
   transition:
     border-color var(--duration-short) ease,
     box-shadow var(--duration-short) ease;
@@ -166,6 +308,44 @@
 
 .desk-card:hover {
   border-color: var(--muted);
+}
+
+.desk-card.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft), var(--card-shadow);
+}
+
+.desk-card.is-dragging {
+  cursor: grabbing;
+  box-shadow: var(--card-shadow-lift);
+  transition: none;
+}
+
+.desk-card.is-merge-ready {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 4px var(--accent-soft), var(--card-shadow-lift);
+}
+
+.desk-card.is-detach-ready {
+  border-color: var(--accent);
+  border-style: dashed;
+}
+
+.card-action-pill {
+  position: absolute;
+  top: -26px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: #FFFFFF;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: var(--card-shadow);
+  z-index: 600;
 }
 
 .desk-card.is-note {
@@ -188,6 +368,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
 }
 
 .card-graphic {
@@ -254,6 +435,7 @@
   padding: 0 var(--space-2);
   border-top: 1px solid var(--border);
   background: var(--surface);
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
   display: flex;
   align-items: center;
   gap: var(--space-1);
@@ -334,6 +516,73 @@
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+/* ---------- Lasso Box ---------- */
+.lasso-box {
+  position: absolute;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 480;
+}
+
+/* ---------- Context Menu (desktop-polish) ---------- */
+.context-menu {
+  position: fixed;
+  min-width: 220px;
+  padding: var(--space-1);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--card-shadow-lift);
+  display: flex;
+  flex-direction: column;
+  z-index: 900;
+}
+
+.context-menu-item {
+  height: 28px;
+  padding: 0 var(--space-2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--text-body);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  cursor: pointer;
+  text-align: left;
+  transition: background var(--duration-short) ease;
+}
+
+.context-menu-item:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.context-menu-item:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.context-menu-item.is-danger {
+  color: var(--danger);
+}
+
+.context-menu-shortcut {
+  font-size: var(--text-caption);
+  color: var(--muted);
+  font-family: var(--font-mono);
+}
+
+.context-menu-divider {
+  height: 1px;
+  background: var(--border);
+  margin: var(--space-1) 0;
 }
 
 /* ---------- Popovers ---------- */
@@ -506,6 +755,7 @@
   font-size: var(--text-caption);
   resize: vertical;
   line-height: 1.4;
+  user-select: text;
 }
 
 .validation-box {
