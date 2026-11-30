@@ -1,0 +1,2083 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Desktop by Teamremco — Interactive Concept Mockup</title>
+<style>
+  :root {
+    /* Typography scale (desktop-polish: 4 sizes, 2 weights) */
+    --font-ui: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+    --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, monospace;
+    --text-caption: 11px;
+    --text-body: 13px;
+    --text-title: 15px;
+    --text-display: 20px;
+    --weight-regular: 400;
+    --weight-semibold: 600;
+
+    /* 4px spacing grid */
+    --sp-1: 4px;
+    --sp-2: 8px;
+    --sp-3: 12px;
+    --sp-4: 16px;
+    --sp-6: 24px;
+
+    /* Radii (3 values) */
+    --radius-sm: 4px;
+    --radius-md: 8px;
+    --radius-pill: 999px;
+
+    /* Motion (Single short duration) */
+    --dur: 120ms;
+
+    /* Theme tokens — overridden live by Theme Engine JSON */
+    --desk-bg: #EFECE6;
+    --desk-dot: rgba(44, 39, 32, 0.07);
+    --chrome-bg: #E6E2DA;
+    --chrome-border: #D4CEC3;
+    --surface: #FAF8F4;
+    --surface-hover: #F2EEE7;
+    --card-bg: #FFFFFF;
+    --card-border: #DAD4C9;
+    --card-shadow: 0 2px 6px rgba(28, 24, 18, 0.08), 0 1px 2px rgba(28, 24, 18, 0.05);
+    --card-shadow-lift: 0 10px 24px rgba(28, 24, 18, 0.16), 0 2px 6px rgba(28, 24, 18, 0.08);
+    --note-bg: #FDF5D7;
+    --note-border: #E8D9A0;
+    --note-ink: #3B3318;
+    --ink: #221F1A;
+    --muted: #6E675D;
+    --accent: #2D66C8;
+    --accent-soft: rgba(45, 102, 200, 0.12);
+    --danger: #C23B2B;
+    --taskbar-bg: #DFDBD3;
+    --taskbar-border: #CCC6BA;
+  }
+
+  * {
+    box-sizing: border-box;
+    user-select: none;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    font-family: var(--font-ui);
+    font-size: var(--text-body);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .app-shell {
+    width: 100%;
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    border: 1px solid var(--chrome-border);
+    background: var(--desk-bg);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+
+  /* ---------- Top Tab Bar ---------- */
+  .topbar {
+    height: 40px;
+    background: var(--chrome-bg);
+    border-bottom: 1px solid var(--chrome-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 var(--sp-2);
+    gap: var(--sp-2);
+    flex-shrink: 0;
+  }
+
+  .tabs {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+    overflow-x: auto;
+    min-width: 0;
+  }
+
+  .tab {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--font-ui);
+    font-size: var(--text-body);
+    font-weight: var(--weight-regular);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background var(--dur) ease, color var(--dur) ease, border-color var(--dur) ease;
+  }
+
+  .tab:hover {
+    background: var(--surface-hover);
+    color: var(--ink);
+  }
+
+  .tab.active {
+    background: var(--surface);
+    border-color: var(--chrome-border);
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+  }
+
+  .tab-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: var(--radius-pill);
+    flex-shrink: 0;
+  }
+
+  .tab-close {
+    width: 16px;
+    height: 16px;
+    border-radius: var(--radius-sm);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
+    margin-left: 2px;
+  }
+
+  .tab-close:hover {
+    background: var(--chrome-border);
+    color: var(--ink);
+  }
+
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+    flex-shrink: 0;
+  }
+
+  .btn {
+    height: 28px;
+    padding: 0 var(--sp-2);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--chrome-border);
+    background: var(--surface);
+    color: var(--ink);
+    font-family: var(--font-ui);
+    font-size: var(--text-caption);
+    font-weight: var(--weight-semibold);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    transition: background var(--dur) ease, border-color var(--dur) ease, color var(--dur) ease;
+    white-space: nowrap;
+  }
+
+  .btn:hover {
+    background: var(--surface-hover);
+  }
+
+  .btn:active {
+    transform: translateY(0.5px);
+  }
+
+  .btn.active-toggle {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .btn-icon-only {
+    padding: 0 7px;
+  }
+
+  .badge-count {
+    font-size: var(--text-caption);
+    font-weight: var(--weight-semibold);
+    padding: 0 5px;
+    border-radius: var(--radius-pill);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  svg.ico {
+    width: 15px;
+    height: 15px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.65;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    flex-shrink: 0;
+  }
+
+  /* ---------- Spatial Canvas ---------- */
+  .canvas {
+    height: 500px;
+    position: relative;
+    overflow: hidden;
+    background-color: var(--desk-bg);
+    background-image: radial-gradient(var(--desk-dot) 1px, transparent 1px);
+    background-size: 20px 20px;
+    transition: background-color var(--dur) ease;
+  }
+
+  /* Subtle center landing zone guide */
+  .landing-zone {
+    position: absolute;
+    left: 50%;
+    top: 49%;
+    width: 244px;
+    height: 224px;
+    transform: translate(-50%, -50%);
+    border-radius: var(--radius-md);
+    border: 1px dashed var(--chrome-border);
+    background: rgba(128, 128, 128, 0.025);
+    pointer-events: none;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding-bottom: 6px;
+    transition: border-color var(--dur) ease, background var(--dur) ease;
+  }
+
+  .landing-zone.visible {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .landing-label {
+    font-size: var(--text-caption);
+    color: var(--muted);
+    opacity: 0.82;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+  }
+
+  /* ---------- Stack Container ---------- */
+  .stack-group {
+    position: absolute;
+    cursor: grab;
+    transition: box-shadow var(--dur) ease;
+  }
+
+  .stack-group.dragging {
+    cursor: grabbing;
+    z-index: 400 !important;
+  }
+
+  .stack-group.drop-target::after {
+    content: "Drop to add to stack";
+    position: absolute;
+    left: 0;
+    top: -30px;
+    padding: 3px 8px;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    color: #fff;
+    font-size: var(--text-caption);
+    font-weight: var(--weight-semibold);
+    white-space: nowrap;
+    pointer-events: none;
+    box-shadow: var(--card-shadow);
+  }
+
+  .stack-group.focused {
+    z-index: 250;
+  }
+
+  .stack-header {
+    position: absolute;
+    top: -28px;
+    left: 0;
+    height: 24px;
+    padding: 0 8px 0 6px;
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    border: 1px solid var(--card-border);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.07);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: grab;
+    white-space: nowrap;
+    z-index: 60;
+    transition: border-color var(--dur) ease, background var(--dur) ease;
+  }
+
+  .stack-group.focused .stack-header {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent-soft);
+  }
+
+  .stack-color-tab {
+    width: 4px;
+    height: 14px;
+    border-radius: 2px;
+    flex-shrink: 0;
+  }
+
+  .stack-title {
+    font-size: var(--text-caption);
+    font-weight: var(--weight-semibold);
+    color: var(--ink);
+  }
+
+  .stack-count {
+    font-size: var(--text-caption);
+    color: var(--muted);
+  }
+
+  /* Focused Stack Action Pill */
+  .stack-actions {
+    position: absolute;
+    top: -60px;
+    left: 0;
+    height: 28px;
+    padding: 0 4px;
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    border: 1px solid var(--chrome-border);
+    box-shadow: var(--card-shadow-lift);
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    z-index: 300;
+    white-space: nowrap;
+  }
+
+  .stack-action-btn {
+    height: 22px;
+    padding: 0 7px;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--ink);
+    font-family: var(--font-ui);
+    font-size: var(--text-caption);
+    font-weight: var(--weight-semibold);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    transition: background var(--dur) ease;
+  }
+
+  .stack-action-btn:hover {
+    background: var(--surface-hover);
+  }
+
+  .stack-action-btn.primary {
+    color: var(--accent);
+  }
+
+  .action-sep {
+    width: 1px;
+    height: 14px;
+    background: var(--chrome-border);
+    margin: 0 2px;
+  }
+
+  /* ---------- Cards ---------- */
+  .card {
+    position: absolute;
+    width: 124px;
+    height: 138px;
+    border-radius: var(--radius-md);
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    box-shadow: var(--card-shadow);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    cursor: grab;
+    transition: box-shadow var(--dur) ease, border-color var(--dur) ease, transform var(--dur) ease;
+  }
+
+  .card.note-card {
+    width: 118px;
+    height: 118px;
+    background: var(--note-bg);
+    border-color: var(--note-border);
+    color: var(--note-ink);
+  }
+
+  .card.shortcut-card {
+    width: 100px;
+    height: 100px;
+  }
+
+  .card:hover {
+    border-color: var(--muted);
+  }
+
+  .card.selected {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent-soft), var(--card-shadow);
+  }
+
+  .card.dragging {
+    cursor: grabbing;
+    box-shadow: var(--card-shadow-lift);
+    z-index: 500 !important;
+    transition: none;
+  }
+
+  .card.merge-ready {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 4px var(--accent-soft), var(--card-shadow-lift);
+    transform: scale(1.03);
+  }
+
+  .merge-badge {
+    position: absolute;
+    top: -26px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--accent);
+    color: #fff;
+    padding: 2px 8px;
+    border-radius: var(--radius-pill);
+    font-size: var(--text-caption);
+    font-weight: var(--weight-semibold);
+    white-space: nowrap;
+    pointer-events: none;
+    z-index: 600;
+  }
+
+  .card-preview {
+    flex: 1;
+    min-height: 0;
+    padding: 8px;
+    overflow: hidden;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .card-footer {
+    height: 28px;
+    padding: 0 8px;
+    border-top: 1px solid var(--card-border);
+    background: var(--surface);
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+
+  .card-name {
+    font-size: var(--text-caption);
+    font-weight: var(--weight-semibold);
+    color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .card-type-pill {
+    font-size: 9px;
+    font-weight: var(--weight-semibold);
+    text-transform: uppercase;
+    color: var(--muted);
+    letter-spacing: 0.03em;
+    flex-shrink: 0;
+  }
+
+  /* Preview variants */
+  .doc-lines {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    height: 100%;
+  }
+
+  .doc-heading {
+    font-size: 10px;
+    font-weight: var(--weight-semibold);
+    color: var(--ink);
+    line-height: 1.25;
+  }
+
+  .doc-text {
+    font-size: 9.5px;
+    color: var(--muted);
+    line-height: 1.35;
+    overflow: hidden;
+  }
+
+  .img-thumb {
+    width: 100%;
+    height: 100%;
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .folder-visual {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-start;
+    gap: 4px;
+    padding-top: 2px;
+    color: var(--muted);
+  }
+
+  .folder-top-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--ink);
+    font-size: 10px;
+    font-weight: var(--weight-semibold);
+  }
+
+  .folder-meta {
+    font-size: 10px;
+    color: var(--muted);
+  }
+
+  .shortcut-visual {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    position: relative;
+  }
+
+  .shortcut-glyph {
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    background: #1DB954;
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: var(--weight-semibold);
+    font-size: 15px;
+    position: relative;
+  }
+
+  .lnk-arrow {
+    position: absolute;
+    bottom: -3px;
+    left: -3px;
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    background: var(--surface);
+    border: 1px solid var(--card-border);
+    color: var(--ink);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 9px;
+  }
+
+  .note-body {
+    flex: 1;
+    padding: 7px 8px;
+    font-size: 10.5px;
+    line-height: 1.38;
+    color: var(--note-ink);
+    white-space: pre-wrap;
+    overflow: hidden;
+    outline: none;
+  }
+
+  .note-header-bar {
+    height: 18px;
+    padding: 0 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 9.5px;
+    color: rgba(59, 51, 24, 0.65);
+    border-bottom: 1px dashed rgba(59, 51, 24, 0.14);
+  }
+
+  /* Privacy / Concealed Preview State */
+  .preview-hidden-box {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    color: var(--muted);
+    background: var(--surface-hover);
+    border-radius: var(--radius-sm);
+  }
+
+  .preview-hidden-box span {
+    font-size: 10px;
+    letter-spacing: 0.02em;
+  }
+
+  /* Lasso Box */
+  .lasso {
+    position: absolute;
+    border: 1px solid var(--accent);
+    background: var(--accent-soft);
+    border-radius: 2px;
+    pointer-events: none;
+    z-index: 450;
+  }
+
+  /* ---------- Popovers (Snoozed / Theme) ---------- */
+  .popover {
+    position: absolute;
+    top: 44px;
+    right: 8px;
+    width: 268px;
+    background: var(--surface);
+    border: 1px solid var(--chrome-border);
+    border-radius: var(--radius-md);
+    box-shadow: var(--card-shadow-lift);
+    padding: var(--sp-3);
+    z-index: 650;
+    display: none;
+    flex-direction: column;
+    gap: var(--sp-2);
+  }
+
+  .popover.open {
+    display: flex;
+  }
+
+  .popover-title {
+    font-size: var(--text-body);
+    font-weight: var(--weight-semibold);
+    color: var(--ink);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .snooze-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 8px;
+    border-radius: var(--radius-sm);
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    gap: 8px;
+  }
+
+  .snooze-info {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .snooze-name {
+    font-size: var(--text-caption);
+    font-weight: var(--weight-semibold);
+    color: var(--ink);
+  }
+
+  .snooze-until {
+    font-size: 10px;
+    color: var(--muted);
+  }
+
+  .theme-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+
+  .theme-chip {
+    padding: 7px 8px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+    color: var(--ink);
+    font-family: var(--font-ui);
+    font-size: var(--text-caption);
+    font-weight: var(--weight-semibold);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    text-align: left;
+  }
+
+  .theme-chip.active {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent-soft);
+  }
+
+  .swatch {
+    width: 14px;
+    height: 14px;
+    border-radius: var(--radius-pill);
+    border: 1px solid rgba(0, 0, 0, 0.18);
+    flex-shrink: 0;
+  }
+
+  .ai-prompt-box {
+    border-top: 1px solid var(--chrome-border);
+    padding-top: var(--sp-2);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .ai-prompt-desc {
+    font-size: var(--text-caption);
+    color: var(--muted);
+    line-height: 1.35;
+  }
+
+  /* ---------- Spacebar Peek Overlay ---------- */
+  .peek-backdrop {
+    position: absolute;
+    inset: 40px 0 36px 0;
+    background: rgba(15, 16, 20, 0.42);
+    backdrop-filter: blur(3px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 700;
+    padding: var(--sp-6);
+  }
+
+  .peek-backdrop.open {
+    display: flex;
+  }
+
+  .peek-modal {
+    width: 460px;
+    max-width: 100%;
+    max-height: 100%;
+    background: var(--surface);
+    border: 1px solid var(--chrome-border);
+    border-radius: var(--radius-md);
+    box-shadow: 0 20px 48px rgba(0, 0, 0, 0.35);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .peek-head {
+    height: 36px;
+    padding: 0 var(--sp-3);
+    border-bottom: 1px solid var(--chrome-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: var(--text-body);
+    font-weight: var(--weight-semibold);
+  }
+
+  .peek-body {
+    padding: var(--sp-4);
+    font-size: var(--text-body);
+    line-height: 1.55;
+    color: var(--ink);
+    overflow-y: auto;
+    white-space: pre-wrap;
+  }
+
+  .peek-foot {
+    padding: 6px var(--sp-3);
+    border-top: 1px solid var(--chrome-border);
+    font-size: var(--text-caption);
+    color: var(--muted);
+    display: flex;
+    justify-content: space-between;
+  }
+
+  /* ---------- Stack Tab Banner ---------- */
+  .tab-subbar {
+    position: absolute;
+    top: 10px;
+    left: 12px;
+    right: 12px;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    border: 1px solid var(--chrome-border);
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    z-index: 200;
+  }
+
+  .tab-subbar.visible {
+    display: flex;
+  }
+
+  /* ---------- Toast ---------- */
+  .toast {
+    position: absolute;
+    bottom: 46px;
+    left: 50%;
+    transform: translateX(-50%) translateY(6px);
+    padding: 6px 12px;
+    border-radius: var(--radius-pill);
+    background: var(--ink);
+    color: var(--surface);
+    font-size: var(--text-caption);
+    font-weight: var(--weight-semibold);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur) ease, transform var(--dur) ease;
+    z-index: 800;
+    white-space: nowrap;
+  }
+
+  .toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+
+  /* ---------- Hint Footer + Simulated Windows 11 Taskbar ---------- */
+  .win-taskbar {
+    height: 36px;
+    background: var(--taskbar-bg);
+    border-top: 1px solid var(--taskbar-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 var(--sp-3);
+    flex-shrink: 0;
+  }
+
+  .taskbar-left {
+    font-size: var(--text-caption);
+    color: var(--muted);
+  }
+
+  .taskbar-icons {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .tb-app {
+    width: 26px;
+    height: 24px;
+    border-radius: var(--radius-sm);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
+    position: relative;
+  }
+
+  .tb-app.running {
+    background: var(--surface);
+    color: var(--accent);
+    border: 1px solid var(--chrome-border);
+  }
+
+  .tb-app.running::after {
+    content: "";
+    position: absolute;
+    bottom: 1px;
+    width: 10px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+
+  .taskbar-clock {
+    font-size: var(--text-caption);
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+</style>
+</head>
+<body>
+  <div class="app-shell" id="app" tabindex="0">
+    <!-- Top Bar: Chrome-style Stack Tabs + Controls -->
+    <div class="topbar">
+      <div class="tabs" id="tabsBar"></div>
+      <div class="toolbar">
+        <button class="btn" id="btnAddNote" title="Add sticky note to current view">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+          Note
+        </button>
+        <button class="btn" id="btnTogglePreviews" title="Toggle live file previews (privacy / calm mode)">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+          Previews
+        </button>
+        <button class="btn" id="btnSnoozed" title="View snoozed stacks">
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          Snoozed <span class="badge-count" id="snoozeCount">1</span>
+        </button>
+        <button class="btn" id="btnTheme" title="Switch theme or copy AI theme prompt">
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18V3z"/></svg>
+          Theme
+        </button>
+      </div>
+    </div>
+
+    <!-- Main Spatial Canvas -->
+    <div class="canvas" id="canvas">
+      <div class="landing-zone" id="landingZone">
+        <span class="landing-label">Center landing zone · incoming &amp; waking</span>
+      </div>
+      <div class="tab-subbar" id="tabSubbar">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="tab-dot" id="subbarDot"></span>
+          <strong id="subbarTitle" style="font-size:13px;"></strong>
+          <span id="subbarMeta" style="font-size:11px;color:var(--muted);"></span>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button class="btn" id="btnSubbarFolder">Move to Subfolder…</button>
+          <button class="btn" id="btnSubbarBack">Back to Desk</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Snoozed Popover -->
+    <div class="popover" id="snoozedPopover">
+      <div class="popover-title">
+        <span>Snoozed Stacks</span>
+        <span style="font-size:11px;color:var(--muted);font-weight:400;">Wakes to center</span>
+      </div>
+      <div id="snoozedList" style="display:flex;flex-direction:column;gap:6px;"></div>
+    </div>
+
+    <!-- Theme Popover -->
+    <div class="popover" id="themePopover">
+      <div class="popover-title">
+        <span>Desk Theme</span>
+        <span style="font-size:11px;color:var(--muted);font-weight:400;">JSON tokens</span>
+      </div>
+      <div class="theme-grid" id="themeGrid"></div>
+      <div class="ai-prompt-box">
+        <div class="ai-prompt-desc">Want a custom aesthetic? Copy our schema prompt into ChatGPT or Claude, describe your vibe, and import the JSON.</div>
+        <button class="btn" id="btnCopyAiPrompt" style="justify-content:center;">
+          <svg class="ico" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          Copy AI Theme Prompt
+        </button>
+      </div>
+    </div>
+
+    <!-- Spacebar Peek Modal -->
+    <div class="peek-backdrop" id="peekBackdrop">
+      <div class="peek-modal">
+        <div class="peek-head">
+          <span id="peekTitle">Preview</span>
+          <button class="btn btn-icon-only" id="btnClosePeek">Esc</button>
+        </div>
+        <div class="peek-body" id="peekBody"></div>
+        <div class="peek-foot">
+          <span id="peekMeta"></span>
+          <span>Space or Esc to close</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
+    <!-- Simulated Windows 11 Taskbar (always visible below Desk) -->
+    <div class="win-taskbar">
+      <div class="taskbar-left">Desktop by Teamremco</div>
+      <div class="taskbar-icons" aria-hidden="true">
+        <div class="tb-app" title="Start">
+          <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg>
+        </div>
+        <div class="tb-app" title="File Explorer">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+        </div>
+        <div class="tb-app running" title="Desktop by Teamremco">
+          <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M7 10h4M7 14h6"/></svg>
+        </div>
+      </div>
+      <div class="taskbar-clock">2:58 PM</div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const THEMES = {
+    warm: {
+      name: "Warm Desk Mat",
+      swatch: "#EFECE6",
+      tokens: {
+        "--desk-bg": "#EFECE6", "--desk-dot": "rgba(44,39,32,0.08)",
+        "--chrome-bg": "#E6E2DA", "--chrome-border": "#D4CEC3",
+        "--surface": "#FAF8F4", "--surface-hover": "#F1EDE6",
+        "--card-bg": "#FFFFFF", "--card-border": "#DAD4C9",
+        "--card-shadow": "0 2px 6px rgba(28,24,18,0.08), 0 1px 2px rgba(28,24,18,0.05)",
+        "--card-shadow-lift": "0 10px 24px rgba(28,24,18,0.16), 0 2px 6px rgba(28,24,18,0.08)",
+        "--note-bg": "#FDF5D7", "--note-border": "#E8D9A0", "--note-ink": "#3B3318",
+        "--ink": "#221F1A", "--muted": "#6E675D",
+        "--accent": "#2D66C8", "--accent-soft": "rgba(45,102,200,0.13)",
+        "--taskbar-bg": "#DFDBD3", "--taskbar-border": "#CCC6BA"
+      }
+    },
+    dark: {
+      name: "Matte Dark",
+      swatch: "#191B1F",
+      tokens: {
+        "--desk-bg": "#181A1E", "--desk-dot": "rgba(255,255,255,0.06)",
+        "--chrome-bg": "#1F2228", "--chrome-border": "#2E333D",
+        "--surface": "#23272F", "--surface-hover": "#2B303A",
+        "--card-bg": "#262B34", "--card-border": "#363D4A",
+        "--card-shadow": "0 3px 10px rgba(0,0,0,0.34)",
+        "--card-shadow-lift": "0 12px 28px rgba(0,0,0,0.5)",
+        "--note-bg": "#3A3522", "--note-border": "#594F2E", "--note-ink": "#F2E6BD",
+        "--ink": "#ECEFF4", "--muted": "#9AA3B2",
+        "--accent": "#5C95F5", "--accent-soft": "rgba(92,149,245,0.18)",
+        "--taskbar-bg": "#14161A", "--taskbar-border": "#282C34"
+      }
+    },
+    paper: {
+      name: "Crisp Paper",
+      swatch: "#F6F7F9",
+      tokens: {
+        "--desk-bg": "#F5F6F8", "--desk-dot": "rgba(15,23,42,0.06)",
+        "--chrome-bg": "#ECEEF2", "--chrome-border": "#D8DCE3",
+        "--surface": "#FFFFFF", "--surface-hover": "#F2F4F8",
+        "--card-bg": "#FFFFFF", "--card-border": "#DCE0E7",
+        "--card-shadow": "0 2px 6px rgba(15,23,42,0.06)",
+        "--card-shadow-lift": "0 10px 24px rgba(15,23,42,0.14)",
+        "--note-bg": "#FFF8DB", "--note-border": "#F0DF9B", "--note-ink": "#3B3113",
+        "--ink": "#171C26", "--muted": "#646E80",
+        "--accent": "#2563EB", "--accent-soft": "rgba(37,99,235,0.12)",
+        "--taskbar-bg": "#E7E9EE", "--taskbar-border": "#D2D6DE"
+      }
+    },
+    slate: {
+      name: "Drafting Slate",
+      swatch: "#263038",
+      tokens: {
+        "--desk-bg": "#212A31", "--desk-dot": "rgba(186,214,230,0.09)",
+        "--chrome-bg": "#1C242B", "--chrome-border": "#31404B",
+        "--surface": "#27333C", "--surface-hover": "#303E49",
+        "--card-bg": "#2B3842", "--card-border": "#3D4E5B",
+        "--card-shadow": "0 3px 10px rgba(8,14,19,0.36)",
+        "--card-shadow-lift": "0 12px 26px rgba(8,14,19,0.52)",
+        "--note-bg": "#3A3B28", "--note-border": "#5D5E3C", "--note-ink": "#ECEFC4",
+        "--ink": "#E6EEF3", "--muted": "#95AAB8",
+        "--accent": "#4EB3A8", "--accent-soft": "rgba(78,179,168,0.18)",
+        "--taskbar-bg": "#182026", "--taskbar-border": "#2B3842"
+      }
+    }
+  };
+
+  const state = {
+    theme: "warm",
+    showPreviews: true,
+    activeTab: "desk",
+    openTabs: [],
+    selectedCardId: null,
+    focusedStackId: null,
+    selectedMulti: new Set(),
+    stacks: [
+      {
+        id: "st-reno",
+        label: "Apartment Renovation",
+        color: "#C4633E",
+        x: 24,
+        y: 44,
+        hidePreviews: false,
+        items: [
+          {
+            id: "c-folder-photos",
+            kind: "folder",
+            name: "Contractor Photos",
+            dx: 0, dy: 0,
+            tabX: 28, tabY: 64,
+            meta: "Folder · 18 items",
+            fullText: "Real subfolder on Desktop (C:\\Users\\Frank\\Desktop\\Contractor Photos).\nDouble-click opens Windows File Explorer."
+          },
+          {
+            id: "c-kitchen-pdf",
+            kind: "pdf",
+            name: "Kitchen_Quote_v2.pdf",
+            dx: 22, dy: 30,
+            tabX: 172, tabY: 64,
+            heading: "Oak & Stone Remodeling",
+            snippet: "Cabinets: $8,400\nQuartz counter: $3,250\nPlumbing rough-in: $1,150",
+            meta: "PDF · 248 KB · Modified 2d ago",
+            fullText: "OAK & STONE REMODELING — ESTIMATE #408\n\n1. Custom shaker cabinets (matte white): $8,400\n2. Honed quartz countertop + undermount sink: $3,250\n3. Plumbing rough-in & valve replacement: $1,150\n\nTotal Estimate: $12,800\nValid through Dec 18."
+          },
+          {
+            id: "c-note-plumber",
+            kind: "note",
+            name: "plumber-note.md",
+            dx: 54, dy: 68,
+            tabX: 316, tabY: 64,
+            body: "Call plumber Tue 2pm\n• Shutoff valve\n• Dishwasher line",
+            meta: "Note (.md) · Saved on Desktop",
+            fullText: "Call plumber Tue 2pm\n- Confirm shutoff valve\n- Ask about dishwasher line"
+          }
+        ]
+      },
+      {
+        id: "st-fencing",
+        label: "Kids' Fencing",
+        color: "#3B6FD8",
+        x: 500,
+        y: 44,
+        hidePreviews: false,
+        items: [
+          {
+            id: "c-gear",
+            kind: "doc",
+            name: "Gear_Checklist.md",
+            dx: 0, dy: 0,
+            tabX: 28, tabY: 64,
+            heading: "Tournament Bag",
+            snippet: "✓ 2 epees + body cords\n✓ Mask & lame\n□ Extra glove",
+            meta: "Markdown · 1 KB · Modified 5d ago",
+            fullText: "# Tournament Bag Checklist\n\n- [x] 2 epees (tested weight)\n- [x] 2 body cords\n- [x] Mask & knickers\n- [ ] Pack spare left glove\n- [ ] Water bottle + snacks"
+          },
+          {
+            id: "c-tourney",
+            kind: "pdf",
+            name: "Regional_Schedule.pdf",
+            dx: 26, dy: 28,
+            tabX: 172, tabY: 64,
+            heading: "Winter Youth Open",
+            snippet: "Sat Dec 6 · Check-in 8:30 AM\nY12 Mixed Foil · Strips 4–7",
+            meta: "PDF · 412 KB · Modified 1d ago",
+            fullText: "WINTER YOUTH OPEN — SCHEDULE\n\nVenue: Metro Athletic Center\nDate: Saturday, Dec 6\nCheck-in closes: 8:30 AM\nEvent: Y12 Mixed Foil (Strips 4–7)"
+          }
+        ]
+      },
+      {
+        id: "st-landscape",
+        label: "Landscaping",
+        color: "#3D8B68",
+        x: 492,
+        y: 282,
+        hidePreviews: false,
+        items: [
+          {
+            id: "c-nursery",
+            kind: "pdf",
+            name: "Nursery_Receipt.pdf",
+            dx: 0, dy: 0,
+            tabX: 28, tabY: 64,
+            heading: "Greenway Nursery",
+            snippet: "6x Boxwood shrubs\n3x Hydrangea\nMulch delivery: Fri",
+            meta: "PDF · 120 KB · Modified 9d ago",
+            fullText: "GREENWAY NURSERY — RECEIPT #9182\n\n6x Winter Gem Boxwood — $210\n3x Limelight Hydrangea — $165\nHardwood mulch (3 yards, Fri delivery) — $180\nTotal: $555"
+          },
+          {
+            id: "c-plan",
+            kind: "image",
+            name: "Backyard_Plan.png",
+            dx: 28, dy: 24,
+            tabX: 172, tabY: 64,
+            svgType: "garden",
+            meta: "PNG · 1920×1080 · Modified 3d ago",
+            fullText: "Backyard_Plan.png — Patio paver boundary, cedar privacy screen along north fence, and curved border bed."
+          }
+        ]
+      }
+    ],
+    loose: [
+      {
+        id: "c-shot",
+        kind: "image",
+        name: "Screenshot_14-02.png",
+        x: 256,
+        y: 146,
+        svgType: "ui",
+        meta: "PNG · Arrived 12m ago (Center landing zone)",
+        fullText: "Screenshot_14-02.png — Captured 12 minutes ago. Landed automatically in the center of your Desk."
+      },
+      {
+        id: "c-invoice",
+        kind: "pdf",
+        name: "Electric_Bill_Nov.pdf",
+        x: 332,
+        y: 174,
+        heading: "Monthly Statement",
+        snippet: "Amount due: $118.40\nAuto-pay: Dec 12",
+        meta: "PDF · Arrived 1h ago (Center landing zone)",
+        fullText: "CITY POWER & LIGHT — NOVEMBER STATEMENT\n\nUsage: 742 kWh\nAmount Due: $118.40\nScheduled Auto-Pay: December 12"
+      },
+      {
+        id: "c-spotify",
+        kind: "shortcut",
+        name: "Spotify.lnk",
+        x: 30,
+        y: 356,
+        meta: "Windows Shortcut (.lnk) · Shown so you can keep or remove it",
+        fullText: "Spotify.lnk\nTarget: C:\\Users\\Frank\\AppData\\Roaming\\Spotify\\Spotify.exe"
+      }
+    ],
+    snoozed: [
+      {
+        id: "st-taxes",
+        label: "2026 Taxes",
+        color: "#8E5EC2",
+        until: "Wakes Jan 15",
+        hidePreviews: false,
+        items: [
+          {
+            id: "c-1099",
+            kind: "pdf",
+            name: "1099_Draft.pdf",
+            dx: 0, dy: 0,
+            tabX: 28, tabY: 64,
+            heading: "Tax Prep — 1099",
+            snippet: "Estimated Q4 payment\nCPA meeting notes",
+            meta: "PDF · Resurfaced from Snooze",
+            fullText: "2026 Tax Prep\n- Gather 1099 forms\n- Export charitable receipts\n- Email CPA before Feb 1"
+          },
+          {
+            id: "c-tax-note",
+            kind: "note",
+            name: "cpa-questions.md",
+            dx: 24, dy: 24,
+            tabX: 172, tabY: 64,
+            body: "Ask CPA about home office square footage deduction",
+            meta: "Note (.md)",
+            fullText: "Ask CPA about home office square footage deduction"
+          }
+        ]
+      }
+    ]
+  };
+
+  const canvas = document.getElementById("canvas");
+  const tabsBar = document.getElementById("tabsBar");
+  const landingZone = document.getElementById("landingZone");
+  const tabSubbar = document.getElementById("tabSubbar");
+  const snoozedPopover = document.getElementById("snoozedPopover");
+  const themePopover = document.getElementById("themePopover");
+  const peekBackdrop = document.getElementById("peekBackdrop");
+  const toastEl = document.getElementById("toast");
+
+  let toastTimer = null;
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2200);
+  }
+
+  function applyTheme(key) {
+    state.theme = key;
+    const t = THEMES[key];
+    for (const [k, v] of Object.entries(t.tokens)) {
+      document.documentElement.style.setProperty(k, v);
+    }
+    renderThemeGrid();
+  }
+
+  function renderThemeGrid() {
+    const grid = document.getElementById("themeGrid");
+    grid.innerHTML = "";
+    for (const [key, t] of Object.entries(THEMES)) {
+      const btn = document.createElement("button");
+      btn.className = "theme-chip" + (state.theme === key ? " active" : "");
+      btn.innerHTML = `<span class="swatch" style="background:${t.swatch}"></span><span>${t.name}</span>`;
+      btn.onclick = () => {
+        applyTheme(key);
+        showToast(`Theme: ${t.name}`);
+      };
+      grid.appendChild(btn);
+    }
+  }
+
+  function renderSnoozedPopover() {
+    document.getElementById("snoozeCount").textContent = String(state.snoozed.length);
+    const list = document.getElementById("snoozedList");
+    list.innerHTML = "";
+    if (!state.snoozed.length) {
+      list.innerHTML = `<div style="font-size:11px;color:var(--muted);padding:4px 0;">No snoozed stacks right now.</div>`;
+      return;
+    }
+    state.snoozed.forEach(st => {
+      const row = document.createElement("div");
+      row.className = "snooze-row";
+      row.innerHTML = `
+        <div style="display:flex;align-items:center;gap:7px;min-width:0;">
+          <span class="tab-dot" style="background:${st.color}"></span>
+          <div class="snooze-info">
+            <span class="snooze-name">${st.label}</span>
+            <span class="snooze-until">${st.until} · ${st.items.length} cards</span>
+          </div>
+        </div>
+      `;
+      const wakeBtn = document.createElement("button");
+      wakeBtn.className = "btn";
+      wakeBtn.textContent = "Wake";
+      wakeBtn.onclick = () => {
+        state.snoozed = state.snoozed.filter(s => s.id !== st.id);
+        st.x = 278 + Math.round((Math.random() - 0.5) * 32);
+        st.y = 166 + Math.round((Math.random() - 0.5) * 24);
+        state.stacks.push(st);
+        state.activeTab = "desk";
+        state.focusedStackId = st.id;
+        snoozedPopover.classList.remove("open");
+        render();
+        showToast(`"${st.label}" woke up toward the center of your Desk`);
+      };
+      row.appendChild(wakeBtn);
+      list.appendChild(row);
+    });
+  }
+
+  function renderTabs() {
+    tabsBar.innerHTML = "";
+    const home = document.createElement("button");
+    home.className = "tab" + (state.activeTab === "desk" ? " active" : "");
+    home.innerHTML = `<svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 20h8"/></svg><span>Desk</span>`;
+    home.onclick = () => {
+      state.activeTab = "desk";
+      render();
+    };
+    tabsBar.appendChild(home);
+
+    state.openTabs.forEach(stackId => {
+      const st = state.stacks.find(s => s.id === stackId);
+      if (!st) return;
+      const tab = document.createElement("button");
+      tab.className = "tab" + (state.activeTab === stackId ? " active" : "");
+      tab.innerHTML = `<span class="tab-dot" style="background:${st.color}"></span><span>${st.label}</span>`;
+      const close = document.createElement("span");
+      close.className = "tab-close";
+      close.textContent = "×";
+      close.onclick = (e) => {
+        e.stopPropagation();
+        state.openTabs = state.openTabs.filter(id => id !== stackId);
+        if (state.activeTab === stackId) state.activeTab = "desk";
+        render();
+      };
+      tab.appendChild(close);
+      tab.onclick = () => {
+        state.activeTab = stackId;
+        state.focusedStackId = null;
+        render();
+      };
+      tabsBar.appendChild(tab);
+    });
+  }
+
+  function buildThumbSvg(type) {
+    if (type === "garden") {
+      return `<svg viewBox="0 0 110 82" width="100%" height="100%" style="display:block;background:#E8F1E7;">
+        <rect x="6" y="6" width="98" height="70" rx="4" fill="#D5E6D3" stroke="#9BB998" stroke-width="1"/>
+        <path d="M12 68 Q44 38 98 52 L98 72 L12 72 Z" fill="#C4B69F" opacity="0.8"/>
+        <circle cx="28" cy="26" r="11" fill="#6AA072"/>
+        <circle cx="46" cy="22" r="8" fill="#51895B"/>
+        <circle cx="80" cy="28" r="10" fill="#6AA072"/>
+        <rect x="46" y="42" width="28" height="16" rx="2" fill="#EFE9DF" stroke="#B7AA96"/>
+      </svg>`;
+    }
+    return `<svg viewBox="0 0 110 82" width="100%" height="100%" style="display:block;background:#E9EEF6;">
+      <rect x="8" y="8" width="94" height="66" rx="4" fill="#FFFFFF" stroke="#C5D0E0"/>
+      <rect x="8" y="8" width="94" height="12" rx="4" fill="#DCE4F0"/>
+      <rect x="14" y="26" width="38" height="22" rx="2" fill="#EBF1FA"/>
+      <rect x="58" y="26" width="38" height="8" rx="2" fill="#D6E0EE"/>
+      <rect x="58" y="38" width="26" height="6" rx="2" fill="#E6ECF5"/>
+      <rect x="14" y="54" width="82" height="12" rx="2" fill="#F2F5FA"/>
+    </svg>`;
+  }
+
+  function createCardElement(item, opts = {}) {
+    const { hidePreview, stackId } = opts;
+    const el = document.createElement("div");
+    el.className = "card";
+    el.dataset.cardId = item.id;
+    if (item.kind === "note") el.classList.add("note-card");
+    if (item.kind === "shortcut") el.classList.add("shortcut-card");
+    if (state.selectedCardId === item.id || state.selectedMulti.has(item.id)) {
+      el.classList.add("selected");
+    }
+
+    const previewsOff = !state.showPreviews || hidePreview;
+
+    if (item.kind === "note") {
+      el.innerHTML = `
+        <div class="note-header-bar"><span>Note</span><span>.md</span></div>
+        <div class="note-body">${previewsOff ? "Note hidden" : item.body}</div>
+      `;
+    } else if (item.kind === "shortcut") {
+      el.innerHTML = `
+        <div class="shortcut-visual">
+          <div class="shortcut-glyph">S<span class="lnk-arrow">↗</span></div>
+        </div>
+        <div class="card-footer">
+          <span class="card-name">${item.name}</span>
+        </div>
+      `;
+    } else {
+      let bodyHtml = "";
+      if (previewsOff && item.kind !== "folder") {
+        bodyHtml = `<div class="preview-hidden-box">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+          <span>${item.kind.toUpperCase()}</span>
+        </div>`;
+      } else if (item.kind === "folder") {
+        bodyHtml = `<div class="folder-visual">
+          <div class="folder-top-row">
+            <svg class="ico" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+            <span>Folder</span>
+          </div>
+          <span class="folder-meta">18 items · Explorer</span>
+        </div>`;
+      } else if (item.kind === "image") {
+        bodyHtml = `<div class="img-thumb">${buildThumbSvg(item.svgType)}</div>`;
+      } else {
+        bodyHtml = `<div class="doc-lines">
+          <div class="doc-heading">${item.heading || item.name}</div>
+          <div class="doc-text">${(item.snippet || "").replace(/\n/g, "<br>")}</div>
+        </div>`;
+      }
+
+      const extLabel = item.kind === "folder" ? "DIR" : item.kind === "image" ? "PNG" : item.kind === "doc" ? "MD" : "PDF";
+      el.innerHTML = `
+        <div class="card-preview">${bodyHtml}</div>
+        <div class="card-footer">
+          <span class="card-name" title="${item.name}">${item.name}</span>
+          <span class="card-type-pill">${extLabel}</span>
+        </div>
+      `;
+    }
+
+    el.addEventListener("dblclick", (e) => {
+      e.stopPropagation();
+      if (stackId && state.activeTab === "desk" && state.focusedStackId !== stackId) {
+        openStackTab(stackId);
+        return;
+      }
+      if (item.kind === "folder") {
+        showToast(`Opened "${item.name}" in Windows File Explorer`);
+      } else if (item.kind === "note") {
+        openPeek(item);
+      } else {
+        showToast(`Opened "${item.name}" in default Windows app`);
+      }
+    });
+
+    return el;
+  }
+
+  function openStackTab(stackId) {
+    if (!state.openTabs.includes(stackId)) state.openTabs.push(stackId);
+    state.activeTab = stackId;
+    state.focusedStackId = null;
+    state.selectedCardId = null;
+    render();
+  }
+
+  function findItemById(id) {
+    for (const item of state.loose) if (item.id === id) return item;
+    for (const st of state.stacks) {
+      for (const item of st.items) if (item.id === id) return item;
+    }
+    return null;
+  }
+
+  function openPeek(item) {
+    document.getElementById("peekTitle").textContent = item.name;
+    document.getElementById("peekBody").textContent = item.fullText || item.body || item.name;
+    document.getElementById("peekMeta").textContent = item.meta || "";
+    peekBackdrop.classList.add("open");
+  }
+
+  function closePeek() {
+    peekBackdrop.classList.remove("open");
+  }
+
+  function tidyStack(stack) {
+    stack.items.forEach((it, idx) => {
+      it.dx = idx * 24;
+      it.dy = idx * 24;
+    });
+    render();
+    showToast(`Tidied "${stack.label}"`);
+  }
+
+  function snoozeStack(stack) {
+    state.stacks = state.stacks.filter(s => s.id !== stack.id);
+    state.openTabs = state.openTabs.filter(id => id !== stack.id);
+    if (state.activeTab === stack.id) state.activeTab = "desk";
+    state.focusedStackId = null;
+    state.snoozed.push({ ...stack, until: "Wakes tomorrow 9 AM" });
+    render();
+    showToast(`Snoozed "${stack.label}" until tomorrow`);
+  }
+
+  // ---------- Drag & Hover-Hold Logic ----------
+  function attachLooseDrag(el, item) {
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      closePopovers();
+      state.focusedStackId = null;
+      state.selectedCardId = item.id;
+      state.selectedMulti.clear();
+      renderSelectionVisuals();
+
+      const startX = e.clientX, startY = e.clientY;
+      const origX = item.x, origY = item.y;
+      let moved = false;
+      let hoverTarget = null;
+      let hoverTimer = null;
+      let mergeReadyId = null;
+      let mergeBadge = null;
+
+      function clearHover() {
+        clearTimeout(hoverTimer);
+        hoverTimer = null;
+        if (mergeBadge) { mergeBadge.remove(); mergeBadge = null; }
+        document.querySelectorAll(".merge-ready, .drop-target").forEach(n => n.classList.remove("merge-ready", "drop-target"));
+        hoverTarget = null;
+        mergeReadyId = null;
+      }
+
+      function onMove(ev) {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        if (!moved && Math.hypot(dx, dy) > 4) {
+          moved = true;
+          el.classList.add("dragging");
+          landingZone.classList.add("visible");
+        }
+        if (!moved) return;
+
+        item.x = Math.max(8, Math.min(canvas.clientWidth - el.offsetWidth - 8, origX + dx));
+        item.y = Math.max(8, Math.min(canvas.clientHeight - el.offsetHeight - 8, origY + dy));
+        el.style.left = item.x + "px";
+        el.style.top = item.y + "px";
+
+        const rect = el.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+
+        // Check existing stacks first (immediate add target)
+        let foundStack = null;
+        document.querySelectorAll(".stack-group").forEach(sg => {
+          const r = sg.getBoundingClientRect();
+          if (cx >= r.left - 12 && cx <= r.right + 12 && cy >= r.top - 12 && cy <= r.bottom + 12) {
+            foundStack = sg;
+          }
+        });
+
+        if (foundStack) {
+          if (hoverTarget !== foundStack) {
+            clearHover();
+            hoverTarget = foundStack;
+            foundStack.classList.add("drop-target");
+          }
+          return;
+        }
+
+        // Check other loose cards (hover-hold 380ms to group)
+        let foundCard = null;
+        document.querySelectorAll(".canvas > .card").forEach(other => {
+          if (other === el) return;
+          const r = other.getBoundingClientRect();
+          if (cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom) {
+            foundCard = other;
+          }
+        });
+
+        if (foundCard) {
+          if (hoverTarget !== foundCard) {
+            clearHover();
+            hoverTarget = foundCard;
+            hoverTimer = setTimeout(() => {
+              foundCard.classList.add("merge-ready");
+              mergeReadyId = foundCard.dataset.cardId;
+              mergeBadge = document.createElement("div");
+              mergeBadge.className = "merge-badge";
+              mergeBadge.textContent = "Release to stack";
+              foundCard.appendChild(mergeBadge);
+            }, 380);
+          }
+        } else {
+          clearHover();
+        }
+      }
+
+      function onUp() {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        el.classList.remove("dragging");
+        landingZone.classList.remove("visible");
+
+        if (hoverTarget && hoverTarget.classList.contains("stack-group")) {
+          const stId = hoverTarget.dataset.stackId;
+          const st = state.stacks.find(s => s.id === stId);
+          if (st) {
+            state.loose = state.loose.filter(c => c.id !== item.id);
+            const relDx = Math.max(-20, Math.min(84, Math.round(item.x - st.x)));
+            const relDy = Math.max(-16, Math.min(84, Math.round(item.y - st.y)));
+            st.items.push({ ...item, dx: relDx, dy: relDy, tabX: 28 + st.items.length * 140, tabY: 64 });
+            state.focusedStackId = st.id;
+            clearHover();
+            render();
+            showToast(`Added "${item.name}" to "${st.label}"`);
+            return;
+          }
+        }
+
+        if (mergeReadyId) {
+          const targetItem = state.loose.find(c => c.id === mergeReadyId);
+          if (targetItem) {
+            state.loose = state.loose.filter(c => c.id !== item.id && c.id !== targetItem.id);
+            const newSt = {
+              id: "st-" + Date.now(),
+              label: "New Stack",
+              color: "#C4633E",
+              x: targetItem.x,
+              y: targetItem.y,
+              hidePreviews: false,
+              items: [
+                { ...targetItem, dx: 0, dy: 0, tabX: 28, tabY: 64 },
+                {
+                  ...item,
+                  dx: Math.max(12, Math.min(64, Math.round(item.x - targetItem.x) || 24)),
+                  dy: Math.max(12, Math.min(64, Math.round(item.y - targetItem.y) || 24)),
+                  tabX: 172, tabY: 64
+                }
+              ]
+            };
+            state.stacks.push(newSt);
+            state.focusedStackId = newSt.id;
+            clearHover();
+            render();
+            showToast("Grouped into New Stack");
+            return;
+          }
+        }
+
+        clearHover();
+      }
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    });
+  }
+
+  function attachStackWholeDrag(handleEl, stackEl, stack) {
+    handleEl.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      closePopovers();
+
+      const startX = e.clientX, startY = e.clientY;
+      const origX = stack.x, origY = stack.y;
+      let moved = false;
+
+      function onMove(ev) {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        if (!moved && Math.hypot(dx, dy) > 4) {
+          moved = true;
+          stackEl.classList.add("dragging");
+        }
+        if (!moved) return;
+        stack.x = Math.max(8, Math.min(canvas.clientWidth - 150, origX + dx));
+        stack.y = Math.max(36, Math.min(canvas.clientHeight - 160, origY + dy));
+        stackEl.style.left = stack.x + "px";
+        stackEl.style.top = stack.y + "px";
+      }
+
+      function onUp() {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        stackEl.classList.remove("dragging");
+        if (!moved) {
+          state.focusedStackId = stack.id;
+          state.selectedCardId = stack.items[stack.items.length - 1]?.id || null;
+          render();
+        }
+      }
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    });
+  }
+
+  function attachStackCardNudge(cardEl, stack, item) {
+    cardEl.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      // Option A: If stack is NOT focused, drag moves the whole stack (handled by bubble)
+      if (state.focusedStackId !== stack.id) return;
+      e.stopPropagation();
+      closePopovers();
+      state.selectedCardId = item.id;
+      renderSelectionVisuals();
+
+      const startX = e.clientX, startY = e.clientY;
+      const origDx = item.dx, origDy = item.dy;
+      let moved = false;
+
+      function onMove(ev) {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        if (!moved && Math.hypot(dx, dy) > 3) {
+          moved = true;
+          cardEl.classList.add("dragging");
+        }
+        if (!moved) return;
+        item.dx = origDx + dx;
+        item.dy = origDy + dy;
+        cardEl.style.left = item.dx + "px";
+        cardEl.style.top = item.dy + "px";
+      }
+
+      function onUp() {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        cardEl.classList.remove("dragging");
+        if (!moved) return;
+
+        // Pull out if dragged far from stack anchor
+        if (Math.hypot(item.dx, item.dy) > 120) {
+          stack.items = stack.items.filter(it => it.id !== item.id);
+          const looseItem = {
+            ...item,
+            x: Math.max(8, Math.min(canvas.clientWidth - 124, stack.x + item.dx)),
+            y: Math.max(8, Math.min(canvas.clientHeight - 144, stack.y + item.dy))
+          };
+          state.loose.push(looseItem);
+          if (stack.items.length === 1) {
+            const rem = stack.items[0];
+            state.loose.push({ ...rem, x: stack.x + rem.dx, y: stack.y + rem.dy });
+            state.stacks = state.stacks.filter(s => s.id !== stack.id);
+            state.focusedStackId = null;
+          }
+          render();
+          showToast(`Pulled "${item.name}" out of "${stack.label}"`);
+        }
+      }
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    });
+  }
+
+  function attachTabCardDrag(cardEl, item) {
+    cardEl.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      state.selectedCardId = item.id;
+      renderSelectionVisuals();
+      const startX = e.clientX, startY = e.clientY;
+      const origX = item.tabX, origY = item.tabY;
+      function onMove(ev) {
+        item.tabX = Math.max(12, Math.min(canvas.clientWidth - cardEl.offsetWidth - 12, origX + ev.clientX - startX));
+        item.tabY = Math.max(52, Math.min(canvas.clientHeight - cardEl.offsetHeight - 12, origY + ev.clientY - startY));
+        cardEl.style.left = item.tabX + "px";
+        cardEl.style.top = item.tabY + "px";
+      }
+      function onUp() {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+      }
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    });
+  }
+
+  function renderSelectionVisuals() {
+    document.querySelectorAll(".card").forEach(el => {
+      const id = el.dataset.cardId;
+      el.classList.toggle("selected", state.selectedCardId === id || state.selectedMulti.has(id));
+    });
+  }
+
+  function closePopovers() {
+    snoozedPopover.classList.remove("open");
+    themePopover.classList.remove("open");
+  }
+
+  function render() {
+    renderTabs();
+    renderSnoozedPopover();
+
+    const previewBtn = document.getElementById("btnTogglePreviews");
+    previewBtn.classList.toggle("active-toggle", !state.showPreviews);
+    previewBtn.lastChild.textContent = state.showPreviews ? " Previews" : " Hidden";
+
+    // Clear canvas items except landingZone and tabSubbar
+    [...canvas.children].forEach(ch => {
+      if (ch !== landingZone && ch !== tabSubbar) ch.remove();
+    });
+
+    if (state.activeTab === "desk") {
+      tabSubbar.classList.remove("visible");
+      landingZone.style.display = "flex";
+
+      // Render Stacks
+      state.stacks.forEach(st => {
+        const group = document.createElement("div");
+        group.className = "stack-group" + (state.focusedStackId === st.id ? " focused" : "");
+        group.dataset.stackId = st.id;
+        group.style.left = st.x + "px";
+        group.style.top = st.y + "px";
+
+        const maxDx = Math.max(...st.items.map(i => i.dx), 0);
+        const maxDy = Math.max(...st.items.map(i => i.dy), 0);
+        group.style.width = (118 + maxDx) + "px";
+        group.style.height = (138 + maxDy) + "px";
+
+        // Label bar (always moves whole stack)
+        const header = document.createElement("div");
+        header.className = "stack-header";
+        header.innerHTML = `<span class="stack-color-tab" style="background:${st.color}"></span>
+          <span class="stack-title">${st.label}</span>
+          <span class="stack-count">${st.items.length}</span>`;
+        header.addEventListener("dblclick", (e) => { e.stopPropagation(); openStackTab(st.id); });
+        attachStackWholeDrag(header, group, st);
+        group.appendChild(header);
+
+        // Focus toolbar (Option A)
+        if (state.focusedStackId === st.id) {
+          const bar = document.createElement("div");
+          bar.className = "stack-actions";
+          bar.innerHTML = `
+            <button class="stack-action-btn primary" data-act="open">Open Tab</button>
+            <span class="action-sep"></span>
+            <button class="stack-action-btn" data-act="tidy">Tidy</button>
+            <button class="stack-action-btn" data-act="snooze">Snooze</button>
+            <button class="stack-action-btn" data-act="privacy">${st.hidePreviews ? "Show" : "Hide"}</button>
+          `;
+          bar.addEventListener("pointerdown", e => e.stopPropagation());
+          bar.querySelector('[data-act="open"]').onclick = () => openStackTab(st.id);
+          bar.querySelector('[data-act="tidy"]').onclick = () => tidyStack(st);
+          bar.querySelector('[data-act="snooze"]').onclick = () => snoozeStack(st);
+          bar.querySelector('[data-act="privacy"]').onclick = () => {
+            st.hidePreviews = !st.hidePreviews;
+            render();
+            showToast(st.hidePreviews ? `Concealed previews in "${st.label}"` : `Showing previews in "${st.label}"`);
+          };
+          group.appendChild(bar);
+        }
+
+        // Stack cards (offset!)
+        st.items.forEach((item, idx) => {
+          const cardEl = createCardElement(item, { hidePreview: st.hidePreviews, stackId: st.id });
+          cardEl.style.left = item.dx + "px";
+          cardEl.style.top = item.dy + "px";
+          cardEl.style.zIndex = String(10 + idx);
+          attachStackCardNudge(cardEl, st, item);
+          group.appendChild(cardEl);
+        });
+
+        // Unfocused stack drag moves whole stack
+        attachStackWholeDrag(group, group, st);
+        canvas.appendChild(group);
+      });
+
+      // Render Loose Cards
+      state.loose.forEach(item => {
+        const cardEl = createCardElement(item, { hidePreview: false });
+        cardEl.style.left = item.x + "px";
+        cardEl.style.top = item.y + "px";
+        attachLooseDrag(cardEl, item);
+        canvas.appendChild(cardEl);
+      });
+    } else {
+      // Dedicated Stack Tab View
+      landingZone.style.display = "none";
+      const st = state.stacks.find(s => s.id === state.activeTab);
+      if (!st) { state.activeTab = "desk"; render(); return; }
+
+      tabSubbar.classList.add("visible");
+      document.getElementById("subbarDot").style.background = st.color;
+      document.getElementById("subbarTitle").textContent = st.label;
+      document.getElementById("subbarMeta").textContent = `${st.items.length} cards · Virtual Stack`;
+
+      st.items.forEach(item => {
+        const cardEl = createCardElement(item, { hidePreview: st.hidePreviews, stackId: st.id });
+        cardEl.style.left = item.tabX + "px";
+        cardEl.style.top = item.tabY + "px";
+        attachTabCardDrag(cardEl, item);
+        canvas.appendChild(cardEl);
+      });
+    }
+  }
+
+  // Lasso selection on empty Desk
+  canvas.addEventListener("pointerdown", (e) => {
+    if (e.target !== canvas && e.target !== landingZone) return;
+    closePopovers();
+    state.focusedStackId = null;
+    state.selectedCardId = null;
+    state.selectedMulti.clear();
+    render();
+    if (state.activeTab !== "desk") return;
+
+    const cRect = canvas.getBoundingClientRect();
+    const sx = e.clientX - cRect.left, sy = e.clientY - cRect.top;
+    const lasso = document.createElement("div");
+    lasso.className = "lasso";
+    canvas.appendChild(lasso);
+
+    function onMove(ev) {
+      const cx = ev.clientX - cRect.left, cy = ev.clientY - cRect.top;
+      const x = Math.min(sx, cx), y = Math.min(sy, cy);
+      const w = Math.abs(cx - sx), h = Math.abs(cy - sy);
+      lasso.style.left = x + "px";
+      lasso.style.top = y + "px";
+      lasso.style.width = w + "px";
+      lasso.style.height = h + "px";
+
+      state.selectedMulti.clear();
+      state.loose.forEach(item => {
+        const ix = item.x + 56, iy = item.y + 64;
+        if (ix >= x && ix <= x + w && iy >= y && iy <= y + h) {
+          state.selectedMulti.add(item.id);
+        }
+      });
+      renderSelectionVisuals();
+    }
+
+    function onUp() {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      lasso.remove();
+      if (state.selectedMulti.size >= 2) {
+        showToast(`${state.selectedMulti.size} cards selected — press G to group into a Stack`);
+      }
+    }
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  });
+
+  // Toolbar actions
+  document.getElementById("btnAddNote").onclick = () => {
+    const newNote = {
+      id: "c-note-" + Date.now(),
+      kind: "note",
+      name: "quick-note.md",
+      body: "New quick note…\nSaved as a real .md file",
+      meta: "Note (.md) · Just created",
+      fullText: "New quick note…\nSaved as a real .md file on your Desktop."
+    };
+    if (state.activeTab === "desk") {
+      newNote.x = 296 + Math.round((Math.random() - 0.5) * 40);
+      newNote.y = 186 + Math.round((Math.random() - 0.5) * 30);
+      state.loose.push(newNote);
+    } else {
+      const st = state.stacks.find(s => s.id === state.activeTab);
+      if (st) {
+        newNote.dx = st.items.length * 22;
+        newNote.dy = st.items.length * 22;
+        newNote.tabX = 28 + st.items.length * 136;
+        newNote.tabY = 64;
+        st.items.push(newNote);
+      }
+    }
+    state.selectedCardId = newNote.id;
+    render();
+    showToast("Dropped new Note");
+  };
+
+  document.getElementById("btnTogglePreviews").onclick = () => {
+    state.showPreviews = !state.showPreviews;
+    render();
+    showToast(state.showPreviews ? "File previews enabled" : "Privacy mode: file previews hidden");
+  };
+
+  document.getElementById("btnSnoozed").onclick = (e) => {
+    e.stopPropagation();
+    themePopover.classList.remove("open");
+    snoozedPopover.classList.toggle("open");
+  };
+
+  document.getElementById("btnTheme").onclick = (e) => {
+    e.stopPropagation();
+    snoozedPopover.classList.remove("open");
+    themePopover.classList.toggle("open");
+  };
+
+  document.getElementById("btnCopyAiPrompt").onclick = () => {
+    themePopover.classList.remove("open");
+    showToast("Copied AI Theme Prompt + JSON schema to clipboard");
+  };
+
+  document.getElementById("btnClosePeek").onclick = closePeek;
+  peekBackdrop.onclick = (e) => { if (e.target === peekBackdrop) closePeek(); };
+  document.getElementById("btnSubbarBack").onclick = () => { state.activeTab = "desk"; render(); };
+  document.getElementById("btnSubbarFolder").onclick = () => {
+    const st = state.stacks.find(s => s.id === state.activeTab);
+    if (st) showToast(`Would consolidate "${st.label}" into Desktop\\${st.label}\\`);
+  };
+
+  // Keyboard shortcuts (Space to Peek, Esc predictable back-out, G to group)
+  window.addEventListener("keydown", (e) => {
+    if (e.code === "Space") {
+      e.preventDefault();
+      if (peekBackdrop.classList.contains("open")) {
+        closePeek();
+      } else if (state.selectedCardId) {
+        const item = findItemById(state.selectedCardId);
+        if (item) openPeek(item);
+      } else {
+        showToast("Select any card first, then press Space to Peek");
+      }
+    } else if (e.key === "Escape") {
+      if (peekBackdrop.classList.contains("open")) {
+        closePeek();
+      } else if (snoozedPopover.classList.contains("open") || themePopover.classList.contains("open")) {
+        closePopovers();
+      } else if (state.focusedStackId) {
+        state.focusedStackId = null;
+        render();
+      } else if (state.selectedCardId || state.selectedMulti.size) {
+        state.selectedCardId = null;
+        state.selectedMulti.clear();
+        renderSelectionVisuals();
+      }
+    } else if ((e.key === "g" || e.key === "G") && state.selectedMulti.size >= 2 && state.activeTab === "desk") {
+      const picked = state.loose.filter(c => state.selectedMulti.has(c.id));
+      state.loose = state.loose.filter(c => !state.selectedMulti.has(c.id));
+      const base = picked[0];
+      const newSt = {
+        id: "st-" + Date.now(),
+        label: "New Stack",
+        color: "#3B6FD8",
+        x: base.x,
+        y: base.y,
+        hidePreviews: false,
+        items: picked.map((c, idx) => ({
+          ...c,
+          dx: idx * 24,
+          dy: idx * 24,
+          tabX: 28 + idx * 140,
+          tabY: 64
+        }))
+      };
+      state.stacks.push(newSt);
+      state.selectedMulti.clear();
+      state.focusedStackId = newSt.id;
+      render();
+      showToast("Grouped selected cards into New Stack");
+    }
+  });
+
+  applyTheme("warm");
+  render();
+})();
+</script>
+</body>
+</html>
