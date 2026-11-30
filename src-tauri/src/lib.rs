@@ -9,7 +9,7 @@ use persistence::AppSettings;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -97,7 +97,13 @@ fn load_settings() -> Result<AppSettings, String> {
 #[tauri::command]
 fn save_settings(app: AppHandle, settings: AppSettings) -> Result<(), String> {
     register_hotkey(&app, settings.global_hotkey.as_deref())?;
-    persistence::save_settings(&settings)
+    let mut merged = settings;
+    if merged.window_bounds.is_none() {
+        if let Ok(existing) = persistence::load_settings() {
+            merged.window_bounds = existing.window_bounds;
+        }
+    }
+    persistence::save_settings(&merged)
 }
 
 #[tauri::command]
@@ -105,6 +111,12 @@ fn open_entry(relative_path: String, is_folder: bool) -> Result<String, String> 
     let root = resolve_desk_root()?;
     let path = desk_fs::safe_child_path(&root, &relative_path)?;
     shell_ops::open_entry_external(&path, is_folder)
+}
+
+#[tauri::command]
+fn read_file_base64(relative_path: String) -> Result<String, String> {
+    let root = resolve_desk_root()?;
+    desk_fs::read_file_as_base64(&root, &relative_path)
 }
 
 #[tauri::command]
@@ -137,12 +149,18 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
+            let settings = persistence::load_settings().unwrap_or_default();
             if let Some(win) = app.get_webview_window("main") {
-                window_win::fit_to_work_area(&win);
+                window_win::restore_window_bounds(&win, settings.window_bounds.as_ref());
+                let win_clone = win.clone();
+                win.on_window_event(move |event| match event {
+                    WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::CloseRequested { .. } => {
+                        window_win::capture_and_save_bounds(&win_clone);
+                    }
+                    _ => {}
+                });
             }
-            if let Ok(settings) = persistence::load_settings() {
-                let _ = register_hotkey(app.handle(), settings.global_hotkey.as_deref());
-            }
+            let _ = register_hotkey(app.handle(), settings.global_hotkey.as_deref());
             if let Ok(root) = resolve_desk_root() {
                 desk_fs::spawn_desk_watcher(app.handle().clone(), root);
             }
@@ -156,6 +174,7 @@ pub fn run() {
             load_settings,
             save_settings,
             open_entry,
+            read_file_base64,
             create_note,
             update_note,
             move_stack_to_subfolder,

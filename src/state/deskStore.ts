@@ -1,6 +1,18 @@
-import type { DeskMetadata, StackData, StackMemberLayout } from "../backend/types";
+import type {
+  CardDimensions,
+  DeskMetadata,
+  LegacyDeskMetadataV1,
+  StackData,
+  StackMemberLayout,
+} from "../backend/types";
+import { DEFAULT_THEME_ID } from "../theme/presets";
 
 export type ZDirection = "forward" | "backward" | "front" | "back";
+
+export interface ViewportSize {
+  width: number;
+  height: number;
+}
 
 export interface DeskHistory {
   past: DeskMetadata[];
@@ -9,35 +21,221 @@ export interface DeskHistory {
 }
 
 const MAX_HISTORY = 40;
-export const PULL_OUT_THRESHOLD = 135;
+export const PULL_OUT_THRESHOLD = 128;
+export const DESK_PAD_X = 16;
+export const DESK_PAD_TOP = 16;
+export const DESK_PAD_BOTTOM = 16;
+export const STACK_PAD_TOP = 44;
+
+export function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
+}
+
+/** Round normalized coordinate cleanly to 5 decimal places for crisp JSON diffs. */
+export function roundNorm(n: number): number {
+  return Math.round(clamp(n, 0, 1) * 100_000) / 100_000;
+}
+
+export function normToCardPx(
+  nx: number,
+  ny: number,
+  viewport: ViewportSize,
+  cardW: number,
+  cardH: number
+): { x: number; y: number } {
+  const usableW = Math.max(1, viewport.width - cardW - DESK_PAD_X * 2);
+  const usableH = Math.max(1, viewport.height - cardH - DESK_PAD_TOP - DESK_PAD_BOTTOM);
+  return {
+    x: Math.round(DESK_PAD_X + clamp(nx, 0, 1) * usableW),
+    y: Math.round(DESK_PAD_TOP + clamp(ny, 0, 1) * usableH),
+  };
+}
+
+export function cardPxToNorm(
+  px: number,
+  py: number,
+  viewport: ViewportSize,
+  cardW: number,
+  cardH: number
+): { x: number; y: number } {
+  const usableW = Math.max(1, viewport.width - cardW - DESK_PAD_X * 2);
+  const usableH = Math.max(1, viewport.height - cardH - DESK_PAD_TOP - DESK_PAD_BOTTOM);
+  return {
+    x: roundNorm((px - DESK_PAD_X) / usableW),
+    y: roundNorm((py - DESK_PAD_TOP) / usableH),
+  };
+}
+
+export function getStackFootprint(
+  stack: StackData,
+  dims: CardDimensions
+): { width: number; height: number } {
+  const maxDx = stack.members.reduce((m, it) => Math.max(m, it.dx), 0);
+  const maxDy = stack.members.reduce((m, it) => Math.max(m, it.dy), 0);
+  return {
+    width: dims.width + Math.max(0, maxDx),
+    height: dims.height + Math.max(0, maxDy),
+  };
+}
+
+export function normToStackPx(
+  stack: StackData,
+  viewport: ViewportSize,
+  dims: CardDimensions
+): { x: number; y: number } {
+  const fp = getStackFootprint(stack, dims);
+  const usableW = Math.max(1, viewport.width - fp.width - DESK_PAD_X * 2);
+  const usableH = Math.max(1, viewport.height - fp.height - STACK_PAD_TOP - DESK_PAD_BOTTOM);
+  return {
+    x: Math.round(DESK_PAD_X + clamp(stack.x, 0, 1) * usableW),
+    y: Math.round(STACK_PAD_TOP + clamp(stack.y, 0, 1) * usableH),
+  };
+}
+
+export function stackPxToNorm(
+  px: number,
+  py: number,
+  stack: StackData,
+  viewport: ViewportSize,
+  dims: CardDimensions
+): { x: number; y: number } {
+  const fp = getStackFootprint(stack, dims);
+  const usableW = Math.max(1, viewport.width - fp.width - DESK_PAD_X * 2);
+  const usableH = Math.max(1, viewport.height - fp.height - STACK_PAD_TOP - DESK_PAD_BOTTOM);
+  return {
+    x: roundNorm((px - DESK_PAD_X) / usableW),
+    y: roundNorm((py - STACK_PAD_TOP) / usableH),
+  };
+}
+
+/**
+ * Packs any number of loose cards (e.g. 105 existing Desktop files) cleanly inside
+ * the visible viewport (0..1) with ZERO scrolling and ZERO off-screen items.
+ */
+export function packEntriesIntoNormalizedLayout(
+  entryIds: string[],
+  viewport: ViewportSize,
+  dims: CardDimensions
+): DeskMetadata["cards"] {
+  const count = entryIds.length;
+  const cards: DeskMetadata["cards"] = {};
+  if (count === 0) return cards;
+
+  const gapX = 10;
+  const gapY = 10;
+  const usableW = Math.max(dims.width + 1, viewport.width - DESK_PAD_X * 2);
+  const usableH = Math.max(dims.height + 1, viewport.height - DESK_PAD_TOP - DESK_PAD_BOTTOM);
+
+  const comfortableCols = Math.max(1, Math.floor((usableW + gapX) / (dims.width + gapX)));
+  const comfortableRows = Math.max(1, Math.floor((usableH + gapY) / (dims.height + gapY)));
+
+  if (count <= comfortableCols * comfortableRows) {
+    // Everything fits cleanly with comfortable gaps and zero overlap.
+    entryIds.forEach((id, idx) => {
+      const col = idx % comfortableCols;
+      const row = Math.floor(idx / comfortableCols);
+      const px = DESK_PAD_X + col * (dims.width + gapX);
+      const py = DESK_PAD_TOP + row * (dims.height + gapY);
+      const norm = cardPxToNorm(px, py, viewport, dims.width, dims.height);
+      cards[id] = { x: norm.x, y: norm.y, zIndex: idx + 1 };
+    });
+    return cards;
+  }
+
+  // Dense screen (e.g. 120+ unstacked files on a compact laptop): pack proportionally across 0..1
+  // so every single file stays visible on screen with zero scrolling.
+  const aspect = usableW / Math.max(1, usableH);
+  const cols = Math.max(comfortableCols, Math.ceil(Math.sqrt(count * aspect)));
+  const rows = Math.max(1, Math.ceil(count / cols));
+
+  entryIds.forEach((id, idx) => {
+    const col = idx % cols;
+    const row = Math.floor(idx / cols);
+    const nx = cols === 1 ? 0 : roundNorm(col / (cols - 1));
+    const ny = rows === 1 ? 0 : roundNorm(row / (rows - 1));
+    cards[id] = { x: nx, y: ny, zIndex: idx + 1 };
+  });
+
+  return cards;
+}
+
+/**
+ * Ensures metadata is upgraded to version 2 (normalized 0..1 coordinates).
+ * Also recovers legacy v1 layouts where the old 5-column grid pushed files off-screen.
+ */
+export function ensureNormalizedMetadata(
+  raw: DeskMetadata | LegacyDeskMetadataV1 | null,
+  rootPath: string,
+  entryIds: string[],
+  viewport: ViewportSize,
+  dims: CardDimensions
+): DeskMetadata {
+  if (!raw) {
+    return {
+      version: 2,
+      deskPath: rootPath,
+      activeThemeId: DEFAULT_THEME_ID,
+      showPreviews: true,
+      cards: packEntriesIntoNormalizedLayout(entryIds, viewport, dims),
+      stacks: [],
+    };
+  }
+
+  if (raw.version === 2) {
+    return raw;
+  }
+
+  // Migrate legacy v1 pixel coordinates into normalized 0..1 coordinates.
+  const v1Cards = raw.cards ?? {};
+  const v1Entries = Object.entries(v1Cards);
+  const offScreenCount = v1Entries.filter(
+    ([, c]) => c.y > viewport.height - dims.height || c.x > viewport.width - dims.width
+  ).length;
+
+  let nextCards: DeskMetadata["cards"];
+  if (offScreenCount > 0 && raw.stacks.length === 0) {
+    // Old 5-column default pushed cards off the bottom — cleanly re-pack all loose items into viewport!
+    nextCards = packEntriesIntoNormalizedLayout(
+      v1Entries.map(([id]) => id),
+      viewport,
+      dims
+    );
+  } else {
+    nextCards = {};
+    for (const [id, layout] of v1Entries) {
+      const norm = cardPxToNorm(layout.x, layout.y, viewport, dims.width, dims.height);
+      nextCards[id] = { ...layout, x: norm.x, y: norm.y };
+    }
+  }
+
+  const nextStacks: StackData[] = raw.stacks.map((st) => {
+    const norm = stackPxToNorm(st.x, st.y, st, viewport, dims);
+    return { ...st, x: norm.x, y: norm.y };
+  });
+
+  return {
+    version: 2,
+    deskPath: raw.deskPath || rootPath,
+    activeThemeId: raw.activeThemeId || DEFAULT_THEME_ID,
+    showPreviews: raw.showPreviews ?? true,
+    cards: nextCards,
+    stacks: nextStacks,
+  };
+}
 
 export function createHistory(initial: DeskMetadata): DeskHistory {
-  return {
-    past: [],
-    present: initial,
-    future: [],
-  };
+  return { past: [], present: initial, future: [] };
 }
 
 export function pushMetadata(history: DeskHistory, next: DeskMetadata): DeskHistory {
   if (next === history.present) return history;
   const past = [...history.past, history.present];
-  if (past.length > MAX_HISTORY) {
-    past.shift();
-  }
-  return {
-    past,
-    present: next,
-    future: [],
-  };
+  if (past.length > MAX_HISTORY) past.shift();
+  return { past, present: next, future: [] };
 }
 
-/** Replace present without creating an undo checkpoint (used mid-drag). */
 export function replaceMetadata(history: DeskHistory, next: DeskMetadata): DeskHistory {
-  return {
-    ...history,
-    present: next,
-  };
+  return { ...history, present: next };
 }
 
 export function undoHistory(history: DeskHistory): DeskHistory {
@@ -66,9 +264,7 @@ export function getMaxDeskZ(meta: DeskMetadata): number {
     if (layout.zIndex > max) max = layout.zIndex;
   }
   for (const stack of meta.stacks) {
-    if (stack.snoozedUntilMs === null && stack.zIndex > max) {
-      max = stack.zIndex;
-    }
+    if (stack.snoozedUntilMs === null && stack.zIndex > max) max = stack.zIndex;
   }
   return max;
 }
@@ -84,31 +280,32 @@ export function findCardStack(
   return null;
 }
 
-export function clamp(val: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, val));
-}
-
-export function bringLooseCardToFront(
-  meta: DeskMetadata,
-  cardId: string
-): DeskMetadata {
+export function bringLooseCardToFront(meta: DeskMetadata, cardId: string): DeskMetadata {
   const existing = meta.cards[cardId];
   if (!existing) return meta;
   const maxZ = getMaxDeskZ(meta);
   if (existing.zIndex === maxZ) return meta;
   return {
     ...meta,
-    cards: {
-      ...meta.cards,
-      [cardId]: { ...existing, zIndex: maxZ + 1 },
-    },
+    cards: { ...meta.cards, [cardId]: { ...existing, zIndex: maxZ + 1 } },
   };
 }
 
-export function bringStackToFront(
-  meta: DeskMetadata,
-  stackId: string
-): DeskMetadata {
+export function bringLooseCardsToFront(meta: DeskMetadata, cardIds: string[]): DeskMetadata {
+  let maxZ = getMaxDeskZ(meta);
+  const nextCards = { ...meta.cards };
+  let changed = false;
+  for (const id of cardIds) {
+    if (nextCards[id]) {
+      maxZ += 1;
+      nextCards[id] = { ...nextCards[id], zIndex: maxZ };
+      changed = true;
+    }
+  }
+  return changed ? { ...meta, cards: nextCards } : meta;
+}
+
+export function bringStackToFront(meta: DeskMetadata, stackId: string): DeskMetadata {
   const stack = meta.stacks.find((s) => s.id === stackId);
   if (!stack) return meta;
   const maxZ = getMaxDeskZ(meta);
@@ -124,33 +321,42 @@ export function bringStackToFront(
 export function moveLooseCard(
   meta: DeskMetadata,
   cardId: string,
-  x: number,
-  y: number
+  nx: number,
+  ny: number
 ): DeskMetadata {
-  const prev = meta.cards[cardId] ?? { x, y, zIndex: getMaxDeskZ(meta) + 1 };
+  const prev = meta.cards[cardId] ?? { x: nx, y: ny, zIndex: getMaxDeskZ(meta) + 1 };
   return {
     ...meta,
     cards: {
       ...meta.cards,
-      [cardId]: {
-        ...prev,
-        x: Math.round(x),
-        y: Math.round(y),
-      },
+      [cardId]: { ...prev, x: roundNorm(nx), y: roundNorm(ny) },
     },
   };
+}
+
+export function moveLooseCardsBatch(
+  meta: DeskMetadata,
+  positions: Record<string, { x: number; y: number }>
+): DeskMetadata {
+  const nextCards = { ...meta.cards };
+  for (const [id, pos] of Object.entries(positions)) {
+    const prev = nextCards[id];
+    if (!prev) continue;
+    nextCards[id] = { ...prev, x: roundNorm(pos.x), y: roundNorm(pos.y) };
+  }
+  return { ...meta, cards: nextCards };
 }
 
 export function moveStack(
   meta: DeskMetadata,
   stackId: string,
-  x: number,
-  y: number
+  nx: number,
+  ny: number
 ): DeskMetadata {
   return {
     ...meta,
     stacks: meta.stacks.map((s) =>
-      s.id === stackId ? { ...s, x: Math.round(x), y: Math.round(y) } : s
+      s.id === stackId ? { ...s, x: roundNorm(nx), y: roundNorm(ny) } : s
     ),
   };
 }
@@ -162,9 +368,9 @@ export function groupLooseCardsIntoStack(
     id?: string;
     label?: string;
     color: string;
-    anchorX?: number;
-    anchorY?: number;
-    preserveDropOffsets?: boolean;
+    anchorNx?: number;
+    anchorNy?: number;
+    dropPixelOffsets?: Record<string, { dx: number; dy: number }>;
   }
 ): { metadata: DeskMetadata; stackId: string } {
   const uniqueIds = Array.from(new Set(cardIds)).filter((id) => Boolean(meta.cards[id]));
@@ -172,25 +378,24 @@ export function groupLooseCardsIntoStack(
     return { metadata: meta, stackId: "" };
   }
 
-  // Sort by current zIndex so front-most card stays on top of the new stack.
   const ordered = [...uniqueIds].sort(
     (a, b) => (meta.cards[a]?.zIndex ?? 0) - (meta.cards[b]?.zIndex ?? 0)
   );
 
   const baseLayout = meta.cards[ordered[0]];
-  const anchorX = Math.round(options.anchorX ?? baseLayout.x);
-  const anchorY = Math.round(options.anchorY ?? baseLayout.y);
+  const anchorNx = roundNorm(options.anchorNx ?? baseLayout.x);
+  const anchorNy = roundNorm(options.anchorNy ?? baseLayout.y);
 
   const members: StackMemberLayout[] = ordered.map((cardId, idx) => {
-    const layout = meta.cards[cardId];
-    let dx = idx * 24;
-    let dy = idx * 24;
-    if (options.preserveDropOffsets && idx > 0) {
-      dx = clamp(Math.round(layout.x - anchorX), -24, 88);
-      dy = clamp(Math.round(layout.y - anchorY), -20, 88);
-      if (Math.hypot(dx, dy) < 12) {
-        dx = idx * 24;
-        dy = idx * 24;
+    const custom = options.dropPixelOffsets?.[cardId];
+    let dx = idx * 20;
+    let dy = idx * 20;
+    if (custom && idx > 0) {
+      dx = clamp(Math.round(custom.dx), -20, 76);
+      dy = clamp(Math.round(custom.dy), -16, 76);
+      if (Math.hypot(dx, dy) < 10) {
+        dx = idx * 20;
+        dy = idx * 20;
       }
     }
     return {
@@ -198,23 +403,21 @@ export function groupLooseCardsIntoStack(
       dx,
       dy,
       zIndex: idx + 1,
-      tabX: 40 + idx * 164,
-      tabY: 76,
+      tabX: 32 + (idx % 6) * 136,
+      tabY: 72 + Math.floor(idx / 6) * 150,
     };
   });
 
   const nextCards = { ...meta.cards };
-  for (const id of ordered) {
-    delete nextCards[id];
-  }
+  for (const id of ordered) delete nextCards[id];
 
   const stackId = options.id ?? `stack-${Date.now().toString(36)}`;
   const newStack: StackData = {
     id: stackId,
     label: options.label ?? "New Stack",
     color: options.color,
-    x: anchorX,
-    y: anchorY,
+    x: anchorNx,
+    y: anchorNy,
     zIndex: getMaxDeskZ(meta) + 1,
     hidePreviews: false,
     snoozedUntilMs: null,
@@ -232,6 +435,52 @@ export function groupLooseCardsIntoStack(
   };
 }
 
+export function addLooseCardsToStack(
+  meta: DeskMetadata,
+  cardIds: string[],
+  stackId: string,
+  baseRelDx: number,
+  baseRelDy: number
+): DeskMetadata {
+  const stack = meta.stacks.find((s) => s.id === stackId);
+  if (!stack) return meta;
+
+  const validIds = Array.from(new Set(cardIds)).filter((id) => Boolean(meta.cards[id]));
+  if (validIds.length === 0) return meta;
+
+  const nextCards = { ...meta.cards };
+  for (const id of validIds) delete nextCards[id];
+
+  let maxMemberZ = stack.members.reduce((m, item) => Math.max(m, item.zIndex), 0);
+  const existingCount = stack.members.length;
+  const addedMembers: StackMemberLayout[] = validIds.map((cardId, i) => {
+    maxMemberZ += 1;
+    const idx = existingCount + i;
+    return {
+      cardId,
+      dx: clamp(Math.round(baseRelDx + i * 16), -20, 88),
+      dy: clamp(Math.round(baseRelDy + i * 16), -16, 88),
+      zIndex: maxMemberZ,
+      tabX: 32 + (idx % 6) * 136,
+      tabY: 72 + Math.floor(idx / 6) * 150,
+    };
+  });
+
+  return {
+    ...meta,
+    cards: nextCards,
+    stacks: meta.stacks.map((s) =>
+      s.id === stackId
+        ? {
+            ...s,
+            zIndex: getMaxDeskZ(meta) + 1,
+            members: [...s.members, ...addedMembers],
+          }
+        : s
+    ),
+  };
+}
+
 export function addLooseCardToStack(
   meta: DeskMetadata,
   cardId: string,
@@ -239,34 +488,7 @@ export function addLooseCardToStack(
   relDx: number,
   relDy: number
 ): DeskMetadata {
-  const stack = meta.stacks.find((s) => s.id === stackId);
-  if (!stack || !meta.cards[cardId]) return meta;
-
-  const nextCards = { ...meta.cards };
-  delete nextCards[cardId];
-
-  const maxMemberZ = stack.members.reduce((m, item) => Math.max(m, item.zIndex), 0);
-  const clampedDx = clamp(Math.round(relDx), -24, 96);
-  const clampedDy = clamp(Math.round(relDy), -20, 96);
-
-  const newMember: StackMemberLayout = {
-    cardId,
-    dx: clampedDx,
-    dy: clampedDy,
-    zIndex: maxMemberZ + 1,
-    tabX: 40 + stack.members.length * 164,
-    tabY: 76,
-  };
-
-  return {
-    ...meta,
-    cards: nextCards,
-    stacks: meta.stacks.map((s) =>
-      s.id === stackId
-        ? { ...s, zIndex: getMaxDeskZ(meta) + 1, members: [...s.members, newMember] }
-        : s
-    ),
-  };
+  return addLooseCardsToStack(meta, [cardId], stackId, relDx, relDy);
 }
 
 /** Nudge a peeking card inside a focused Stack WITHOUT changing its layer zIndex. */
@@ -284,9 +506,7 @@ export function nudgeStackMember(
       return {
         ...s,
         members: s.members.map((m) =>
-          m.cardId === cardId
-            ? { ...m, dx: Math.round(dx), dy: Math.round(dy) }
-            : m
+          m.cardId === cardId ? { ...m, dx: Math.round(dx), dy: Math.round(dy) } : m
         ),
       };
     }),
@@ -297,8 +517,10 @@ export function detachStackMember(
   meta: DeskMetadata,
   stackId: string,
   cardId: string,
-  worldX: number,
-  worldY: number
+  worldNx: number,
+  worldNy: number,
+  viewport: ViewportSize,
+  dims: CardDimensions
 ): { metadata: DeskMetadata; dissolved: boolean } {
   const stack = meta.stacks.find((s) => s.id === stackId);
   if (!stack) return { metadata: meta, dissolved: false };
@@ -307,22 +529,21 @@ export function detachStackMember(
   const maxZ = getMaxDeskZ(meta);
   const nextCards = {
     ...meta.cards,
-    [cardId]: {
-      x: Math.round(worldX),
-      y: Math.round(worldY),
-      zIndex: maxZ + 1,
-    },
+    [cardId]: { x: roundNorm(worldNx), y: roundNorm(worldNy), zIndex: maxZ + 1 },
   };
 
-  // If 1 or 0 members remain, dissolve the stack cleanly onto the Desk.
   if (remaining.length <= 1) {
     if (remaining.length === 1) {
       const last = remaining[0];
-      nextCards[last.cardId] = {
-        x: Math.round(stack.x + last.dx),
-        y: Math.round(stack.y + last.dy),
-        zIndex: maxZ,
-      };
+      const stPx = normToStackPx(stack, viewport, dims);
+      const lastNorm = cardPxToNorm(
+        stPx.x + last.dx,
+        stPx.y + last.dy,
+        viewport,
+        dims.width,
+        dims.height
+      );
+      nextCards[last.cardId] = { x: lastNorm.x, y: lastNorm.y, zIndex: maxZ };
     }
     return {
       dissolved: true,
@@ -346,19 +567,29 @@ export function detachStackMember(
   };
 }
 
-export function ungroupStack(meta: DeskMetadata, stackId: string): DeskMetadata {
+export function ungroupStack(
+  meta: DeskMetadata,
+  stackId: string,
+  viewport: ViewportSize,
+  dims: CardDimensions
+): DeskMetadata {
   const stack = meta.stacks.find((s) => s.id === stackId);
   if (!stack) return meta;
 
   const baseZ = getMaxDeskZ(meta);
+  const stPx = normToStackPx(stack, viewport, dims);
   const sorted = [...stack.members].sort((a, b) => a.zIndex - b.zIndex);
   const nextCards = { ...meta.cards };
+
   sorted.forEach((member, idx) => {
-    nextCards[member.cardId] = {
-      x: Math.round(stack.x + member.dx),
-      y: Math.round(stack.y + member.dy),
-      zIndex: baseZ + idx + 1,
-    };
+    const norm = cardPxToNorm(
+      stPx.x + member.dx,
+      stPx.y + member.dy,
+      viewport,
+      dims.width,
+      dims.height
+    );
+    nextCards[member.cardId] = { x: norm.x, y: norm.y, zIndex: baseZ + idx + 1 };
   });
 
   return {
@@ -376,7 +607,7 @@ export function tidyStack(meta: DeskMetadata, stackId: string): DeskMetadata {
       const ordered = [...s.members].sort((a, b) => a.zIndex - b.zIndex);
       const tidyMap = new Map<string, { dx: number; dy: number; zIndex: number }>();
       ordered.forEach((m, idx) => {
-        tidyMap.set(m.cardId, { dx: idx * 24, dy: idx * 24, zIndex: idx + 1 });
+        tidyMap.set(m.cardId, { dx: idx * 20, dy: idx * 20, zIndex: idx + 1 });
       });
       return {
         ...s,
@@ -397,9 +628,7 @@ export function renameStack(
   const trimmed = label.trim() || "Untitled Stack";
   return {
     ...meta,
-    stacks: meta.stacks.map((s) =>
-      s.id === stackId ? { ...s, label: trimmed } : s
-    ),
+    stacks: meta.stacks.map((s) => (s.id === stackId ? { ...s, label: trimmed } : s)),
   };
 }
 
@@ -414,10 +643,7 @@ export function setStackColor(
   };
 }
 
-export function toggleStackPreviews(
-  meta: DeskMetadata,
-  stackId: string
-): DeskMetadata {
+export function toggleStackPreviews(meta: DeskMetadata, stackId: string): DeskMetadata {
   return {
     ...meta,
     stacks: meta.stacks.map((s) =>
@@ -426,10 +652,7 @@ export function toggleStackPreviews(
   };
 }
 
-export function toggleLooseCardPreview(
-  meta: DeskMetadata,
-  cardId: string
-): DeskMetadata {
+export function toggleLooseCardPreview(meta: DeskMetadata, cardId: string): DeskMetadata {
   const existing = meta.cards[cardId];
   if (!existing) return meta;
   return {
@@ -455,9 +678,7 @@ export function moveStackMemberInTab(
       return {
         ...s,
         members: s.members.map((m) =>
-          m.cardId === cardId
-            ? { ...m, tabX: Math.round(tabX), tabY: Math.round(tabY) }
-            : m
+          m.cardId === cardId ? { ...m, tabX: Math.round(tabX), tabY: Math.round(tabY) } : m
         ),
       };
     }),
@@ -489,8 +710,8 @@ export function addCardToStackInTab(
               ...s.members,
               {
                 cardId,
-                dx: clamp(idx * 24, 0, 96),
-                dy: clamp(idx * 24, 0, 96),
+                dx: clamp(idx * 20, 0, 88),
+                dy: clamp(idx * 20, 0, 88),
                 zIndex: maxMemberZ + 1,
                 tabX: Math.round(tabX),
                 tabY: Math.round(tabY),
@@ -518,8 +739,8 @@ export function snoozeStack(
 export function wakeStack(
   meta: DeskMetadata,
   stackId: string,
-  centerX: number,
-  centerY: number
+  centerNx = 0.48,
+  centerNy = 0.46
 ): DeskMetadata {
   const stack = meta.stacks.find((s) => s.id === stackId);
   if (!stack) return meta;
@@ -531,8 +752,8 @@ export function wakeStack(
         ? {
             ...s,
             snoozedUntilMs: null,
-            x: Math.round(centerX),
-            y: Math.round(centerY),
+            x: roundNorm(centerNx),
+            y: roundNorm(centerNy),
             zIndex: maxZ + 1,
           }
         : s
@@ -542,22 +763,18 @@ export function wakeStack(
 
 export function wakeExpiredStacks(
   meta: DeskMetadata,
-  nowMs: number,
-  centerX: number,
-  centerY: number
+  nowMs: number
 ): { metadata: DeskMetadata; wokenLabels: string[] } {
   const expired = meta.stacks.filter(
     (s) => s.snoozedUntilMs !== null && s.snoozedUntilMs <= nowMs
   );
-  if (expired.length === 0) {
-    return { metadata: meta, wokenLabels: [] };
-  }
+  if (expired.length === 0) return { metadata: meta, wokenLabels: [] };
 
   let next = meta;
   const wokenLabels: string[] = [];
   expired.forEach((st, idx) => {
-    const offset = idx * 28;
-    next = wakeStack(next, st.id, centerX + offset, centerY + offset);
+    const jitter = idx * 0.03;
+    next = wakeStack(next, st.id, 0.48 + jitter, 0.46 + jitter);
     wokenLabels.push(st.label);
   });
 
@@ -566,7 +783,16 @@ export function wakeExpiredStacks(
 
 export function removeCardFromDesk(
   meta: DeskMetadata,
-  cardId: string
+  cardId: string,
+  viewport: ViewportSize = { width: 1440, height: 900 },
+  dims: CardDimensions = {
+    width: 96,
+    height: 112,
+    noteWidth: 96,
+    noteHeight: 96,
+    shortcutWidth: 88,
+    shortcutHeight: 96,
+  }
 ): DeskMetadata {
   if (meta.cards[cardId]) {
     const nextCards = { ...meta.cards };
@@ -584,11 +810,15 @@ export function removeCardFromDesk(
   if (remaining.length <= 1) {
     if (remaining.length === 1) {
       const last = remaining[0];
-      nextCards[last.cardId] = {
-        x: Math.round(stack.x + last.dx),
-        y: Math.round(stack.y + last.dy),
-        zIndex: maxZ + 1,
-      };
+      const stPx = normToStackPx(stack, viewport, dims);
+      const norm = cardPxToNorm(
+        stPx.x + last.dx,
+        stPx.y + last.dy,
+        viewport,
+        dims.width,
+        dims.height
+      );
+      nextCards[last.cardId] = { x: norm.x, y: norm.y, zIndex: maxZ + 1 };
     }
     return {
       ...meta,
@@ -606,43 +836,38 @@ export function removeCardFromDesk(
 }
 
 /**
- * Reconciles live filesystem entries with saved DeskMetadata:
- * - New files detected externally land in the center landing zone with slight natural offsets.
- * - Externally deleted/moved files are pruned cleanly (dissolving 1-card stacks if needed).
+ * Reconciles live filesystem entries with saved normalized DeskMetadata:
+ * - New files detected externally land quietly near the center of the Desk (0.5, 0.5).
+ * - Externally deleted/moved files are pruned cleanly.
  */
 export function reconcileEntriesWithMetadata(
   meta: DeskMetadata,
   entryIds: string[],
-  centerX: number,
-  centerY: number
+  viewport: ViewportSize,
+  dims: CardDimensions
 ): { metadata: DeskMetadata; addedCount: number; removedCount: number } {
   const validIds = new Set(entryIds);
   let next = meta;
   let removedCount = 0;
 
-  // Prune vanished loose cards
   for (const cardId of Object.keys(next.cards)) {
     if (!validIds.has(cardId)) {
-      next = removeCardFromDesk(next, cardId);
+      next = removeCardFromDesk(next, cardId, viewport, dims);
       removedCount += 1;
     }
   }
 
-  // Prune vanished stacked cards
   const stackedIdsToRemove: string[] = [];
   for (const st of next.stacks) {
     for (const m of st.members) {
-      if (!validIds.has(m.cardId)) {
-        stackedIdsToRemove.push(m.cardId);
-      }
+      if (!validIds.has(m.cardId)) stackedIdsToRemove.push(m.cardId);
     }
   }
   for (const cardId of stackedIdsToRemove) {
-    next = removeCardFromDesk(next, cardId);
+    next = removeCardFromDesk(next, cardId, viewport, dims);
     removedCount += 1;
   }
 
-  // Find newly arrived files not yet tracked in cards or any stack
   const tracked = new Set<string>(Object.keys(next.cards));
   for (const st of next.stacks) {
     for (const m of st.members) tracked.add(m.cardId);
@@ -654,13 +879,16 @@ export function reconcileEntriesWithMetadata(
     const nextCards = { ...next.cards };
     newIds.forEach((id, idx) => {
       maxZ += 1;
-      const offsetX = ((idx % 4) - 1) * 26;
-      const offsetY = Math.floor(idx / 4) * 22 + (idx % 3) * 14;
-      nextCards[id] = {
-        x: Math.round(centerX + offsetX),
-        y: Math.round(centerY + offsetY),
-        zIndex: maxZ,
-      };
+      const dxPx = ((idx % 4) - 1.5) * 24;
+      const dyPx = Math.floor(idx / 4) * 20 + (idx % 3) * 10;
+      const norm = cardPxToNorm(
+        viewport.width / 2 - dims.width / 2 + dxPx,
+        viewport.height / 2 - dims.height / 2 + dyPx,
+        viewport,
+        dims.width,
+        dims.height
+      );
+      nextCards[id] = { x: norm.x, y: norm.y, zIndex: maxZ };
     });
     next = { ...next, cards: nextCards };
   }
@@ -668,27 +896,47 @@ export function reconcileEntriesWithMetadata(
   return { metadata: next, addedCount: newIds.length, removedCount };
 }
 
-function reorderListByDirection<T>(
-  list: T[],
-  index: number,
-  direction: ZDirection
-): T[] {
+/**
+ * Selects a contiguous range of loose cards between anchorId and targetId
+ * using visual reading order (top-to-bottom rows, left-to-right within rows).
+ */
+export function getReadingOrderRange(
+  meta: DeskMetadata,
+  looseIds: string[],
+  anchorId: string,
+  targetId: string
+): string[] {
+  const rowBucket = 0.06; // ~6% height band groups cards sitting on the same visual row
+  const ordered = looseIds
+    .filter((id) => Boolean(meta.cards[id]))
+    .sort((a, b) => {
+      const la = meta.cards[a];
+      const lb = meta.cards[b];
+      const ra = Math.round(la.y / rowBucket);
+      const rb = Math.round(lb.y / rowBucket);
+      if (ra !== rb) return ra - rb;
+      return la.x - lb.x;
+    });
+
+  const start = ordered.indexOf(anchorId);
+  const end = ordered.indexOf(targetId);
+  if (start === -1 || end === -1) return [targetId];
+  const lo = Math.min(start, end);
+  const hi = Math.max(start, end);
+  return ordered.slice(lo, hi + 1);
+}
+
+function reorderListByDirection<T>(list: T[], index: number, direction: ZDirection): T[] {
   if (index < 0 || index >= list.length || list.length <= 1) return list;
   const copy = [...list];
   const [item] = copy.splice(index, 1);
-  if (direction === "front") {
-    copy.push(item);
-  } else if (direction === "back") {
-    copy.unshift(item);
-  } else if (direction === "forward") {
-    copy.splice(Math.min(copy.length, index + 1), 0, item);
-  } else {
-    copy.splice(Math.max(0, index - 1), 0, item);
-  }
+  if (direction === "front") copy.push(item);
+  else if (direction === "back") copy.unshift(item);
+  else if (direction === "forward") copy.splice(Math.min(copy.length, index + 1), 0, item);
+  else copy.splice(Math.max(0, index - 1), 0, item);
   return copy;
 }
 
-/** Reorder a card inside its Stack (normalizing member zIndex 1..N). */
 export function reorderStackMemberZ(
   meta: DeskMetadata,
   stackId: string,
@@ -717,7 +965,6 @@ export type DeskObjectRef =
   | { kind: "card"; id: string }
   | { kind: "stack"; id: string };
 
-/** Reorder a loose card or whole stack on the Desk surface. */
 export function reorderDeskObjectZ(
   meta: DeskMetadata,
   target: DeskObjectRef,
@@ -732,11 +979,7 @@ export function reorderDeskObjectZ(
     })),
     ...meta.stacks
       .filter((s) => s.snoozedUntilMs === null)
-      .map((s) => ({
-        kind: "stack" as const,
-        id: s.id,
-        zIndex: s.zIndex,
-      })),
+      .map((s) => ({ kind: "stack" as const, id: s.id, zIndex: s.zIndex })),
   ].sort((a, b) => a.zIndex - b.zIndex);
 
   const idx = items.findIndex((i) => i.kind === target.kind && i.id === target.id);
@@ -759,9 +1002,7 @@ export function reorderDeskObjectZ(
   return {
     ...meta,
     cards: nextCards,
-    stacks: meta.stacks.map((s) =>
-      stackZ.has(s.id) ? { ...s, zIndex: stackZ.get(s.id)! } : s
-    ),
+    stacks: meta.stacks.map((s) => (stackZ.has(s.id) ? { ...s, zIndex: stackZ.get(s.id)! } : s)),
   };
 }
 

@@ -6,9 +6,27 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct WindowBounds {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub maximized: bool,
+}
+
+fn default_card_density() -> String {
+    "compact".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     pub global_hotkey: Option<String>,
     pub custom_desk_path: Option<String>,
+    #[serde(default = "default_card_density")]
+    pub card_density: String,
+    #[serde(default)]
+    pub window_bounds: Option<WindowBounds>,
 }
 
 impl Default for AppSettings {
@@ -16,6 +34,8 @@ impl Default for AppSettings {
         Self {
             global_hotkey: Some("Alt+Space".to_string()),
             custom_desk_path: None,
+            card_density: default_card_density(),
+            window_bounds: None,
         }
     }
 }
@@ -93,4 +113,11 @@ pub fn load_settings() -> Result<AppSettings, String> {
 pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
     let path = settings_path()?;
     write_json_atomic(&path, settings)
+}
+
+pub fn save_window_bounds(bounds: WindowBounds) {
+    if let Ok(mut settings) = load_settings() {
+        settings.window_bounds = Some(bounds);
+        let _ = save_settings(&settings);
+    }
 }

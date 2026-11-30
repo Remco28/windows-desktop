@@ -14,12 +14,22 @@ import {
   Sparkles,
   Unlink,
 } from "lucide-react";
-import type { FileEntry, StackData, StackMemberLayout } from "../backend/types";
+import type {
+  CardDimensions,
+  FileEntry,
+  StackData,
+  StackMemberLayout,
+} from "../backend/types";
+import { getStackFootprint } from "../state/deskStore";
 import { CardItem } from "./CardItem";
 
 export interface StackGroupProps {
   stack: StackData;
+  pxX: number;
+  pxY: number;
+  dims: CardDimensions;
   entryMap: Map<string, FileEntry>;
+  pdfThumbMap: Record<string, string>;
   globalShowPreviews: boolean;
   focused: boolean;
   selectedCardId: string | null;
@@ -59,7 +69,11 @@ export interface StackGroupProps {
 
 export function StackGroup({
   stack,
+  pxX,
+  pxY,
+  dims,
   entryMap,
+  pdfThumbMap,
   globalShowPreviews,
   focused,
   selectedCardId,
@@ -101,10 +115,7 @@ export function StackGroup({
     }
   }, [editingLabel]);
 
-  const maxDx = stack.members.reduce((m, it) => Math.max(m, it.dx), 0);
-  const maxDy = stack.members.reduce((m, it) => Math.max(m, it.dy), 0);
-  const footprintW = 140 + Math.max(0, maxDx);
-  const footprintH = 156 + Math.max(0, maxDy);
+  const fp = getStackFootprint(stack, dims);
 
   const classes = [
     "desk-stack",
@@ -120,9 +131,9 @@ export function StackGroup({
       className={classes}
       data-stack-id={stack.id}
       style={{
-        transform: `translate3d(${stack.x}px, ${stack.y}px, 0)`,
-        width: footprintW,
-        height: footprintH,
+        transform: `translate3d(${pxX}px, ${pxY}px, 0)`,
+        width: fp.width,
+        height: fp.height,
         zIndex: draggingStack ? 460 : stack.zIndex,
       }}
       onPointerDown={(e) => {
@@ -265,6 +276,7 @@ export function StackGroup({
           <CardItem
             key={member.cardId}
             entry={entry}
+            dims={dims}
             x={member.dx}
             y={member.dy}
             zIndex={member.zIndex}
@@ -272,6 +284,7 @@ export function StackGroup({
             selected={focused && selectedCardId === member.cardId}
             dragging={nudgingCardId === member.cardId}
             detachReady={detachReadyCardId === member.cardId}
+            resolvedThumbnailUrl={pdfThumbMap[entry.id]}
             editingNote={editingNoteCardId === member.cardId}
             onCommitNote={(content) => onCommitNote(member.cardId, content)}
             onCancelEditNote={onCancelEditNote}

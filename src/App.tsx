@@ -23,13 +23,14 @@ import {
   X,
 } from "lucide-react";
 import { createDeskBackend } from "./backend/adapter";
-import type {
-  AppSettings,
-  DeskMetadata,
-  DeskSnapshot,
-  FileEntry,
-  StackData,
-  StackMemberLayout,
+import {
+  CARD_DENSITY_DIMENSIONS,
+  type AppSettings,
+  type DeskMetadata,
+  type DeskSnapshot,
+  type FileEntry,
+  type StackData,
+  type StackMemberLayout,
 } from "./backend/types";
 import { CardItem } from "./components/CardItem";
 import { ContextMenu, type ContextMenuRow } from "./components/ContextMenu";
@@ -39,22 +40,35 @@ import { SnoozePickerModal, SnoozedDrawer } from "./components/SnoozePopover";
 import { StackGroup } from "./components/StackGroup";
 import { ThemePopover } from "./components/ThemePopover";
 import {
+  getCachedPdfThumbnail,
+  renderPdfFirstPageThumbnail,
+} from "./preview/pdfPreview";
+import {
   PULL_OUT_THRESHOLD,
   addCardToStackInTab,
-  addLooseCardToStack,
+  addLooseCardsToStack,
   bringLooseCardToFront,
+  bringLooseCardsToFront,
   bringStackToFront,
+  cardPxToNorm,
   clamp,
   createHistory,
   detachStackMember,
+  ensureNormalizedMetadata,
   findCardStack,
   getMaxDeskZ,
+  getReadingOrderRange,
+  getStackFootprint,
   getZPositionBounds,
   groupLooseCardsIntoStack,
   moveLooseCard,
+  moveLooseCardsBatch,
   moveStack,
   moveStackMemberInTab,
+  normToCardPx,
+  normToStackPx,
   nudgeStackMember,
+  packEntriesIntoNormalizedLayout,
   pushMetadata,
   reconcileEntriesWithMetadata,
   redoHistory,
@@ -65,6 +79,7 @@ import {
   replaceMetadata,
   setStackColor,
   snoozeStack,
+  stackPxToNorm,
   tidyStack,
   toggleLooseCardPreview,
   toggleStackPreviews,
@@ -73,6 +88,7 @@ import {
   wakeExpiredStacks,
   wakeStack,
   type DeskHistory,
+  type ViewportSize,
   type ZDirection,
 } from "./state/deskStore";
 import { DEFAULT_THEME_ID, STARTER_THEMES } from "./theme/presets";
@@ -110,6 +126,14 @@ export function App() {
   const backend = useMemo(() => createDeskBackend(), []);
   const canvasRef = useRef<HTMLDivElement>(null);
 
+  const [viewport, setViewport] = useState<ViewportSize>(() => ({
+    width: typeof window !== "undefined" ? Math.max(800, window.innerWidth) : 1440,
+    height:
+      typeof window !== "undefined" ? Math.max(500, window.innerHeight - 44) : 860,
+  }));
+  const viewportRef = useRef(viewport);
+  viewportRef.current = viewport;
+
   const [deskInfo, setDeskInfo] = useState<{
     deskId: string;
     rootPath: string;
@@ -124,7 +148,11 @@ export function App() {
   const [settings, setSettings] = useState<AppSettings>({
     globalHotkey: "Alt+Space",
     customDeskPath: null,
+    cardDensity: "compact",
+    windowBounds: null,
   });
+  const [pdfThumbMap, setPdfThumbMap] = useState<Record<string, string>>({});
+
   const [themeOpen, setThemeOpen] = useState(false);
   const [snoozedOpen, setSnoozedOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -140,18 +168,23 @@ export function App() {
   const [focusedStackId, setFocusedStackId] = useState<string | null>(null);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [selectedMulti, setSelectedMulti] = useState<Set<string>>(() => new Set());
+  const selectionAnchorRef = useRef<string | null>(null);
   const [editingStackId, setEditingStackId] = useState<string | null>(null);
   const [editingNoteCardId, setEditingNoteCardId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
 
   // Live drag visuals
-  const [draggingCardId, setDraggingCardId] = useState<string | null>(null);
+  const [draggingCardIds, setDraggingCardIds] = useState<Set<string>>(() => new Set());
   const [draggingStackId, setDraggingStackId] = useState<string | null>(null);
   const [nudgingCardId, setNudgingCardId] = useState<string | null>(null);
   const [detachReadyCardId, setDetachReadyCardId] = useState<string | null>(null);
   const [mergeReadyCardId, setMergeReadyCardId] = useState<string | null>(null);
   const [dropTargetStackId, setDropTargetStackId] = useState<string | null>(null);
   const [lassoRect, setLassoRect] = useState<LassoRect | null>(null);
+
+  const dims = CARD_DENSITY_DIMENSIONS[settings.cardDensity] ?? CARD_DENSITY_DIMENSIONS.compact;
+  const dimsRef = useRef(dims);
+  dimsRef.current = dims;
 
   const allThemes = useMemo(
     () => [...STARTER_THEMES, ...customThemes],
@@ -165,14 +198,22 @@ export function App() {
     [allThemes, activeThemeId]
   );
 
-  const getDeskCenter = useCallback(() => {
+  // Track live canvas dimensions across resizes, Snap Layouts, and ultrawides
+  useEffect(() => {
     const el = canvasRef.current;
-    if (!el) return { x: 430, y: 210 };
-    return {
-      x: Math.max(40, Math.round(el.clientWidth / 2 - 80)),
-      y: Math.max(60, Math.round(el.clientHeight / 2 - 85)),
+    if (!el) return;
+    const updateSize = () => {
+      const w = Math.max(400, el.clientWidth);
+      const h = Math.max(300, el.clientHeight);
+      setViewport((prev) =>
+        prev.width === w && prev.height === h ? prev : { width: w, height: h }
+      );
     };
-  }, []);
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [deskInfo]);
 
   useEffect(() => {
     let active = true;
@@ -182,29 +223,78 @@ export function App() {
       backend.loadSettings(),
     ]).then(([desk, themes, loadedSettings]: [DeskSnapshot, DeskTheme[], AppSettings]) => {
       if (!active) return;
+      const density = loadedSettings.cardDensity || "compact";
+      const initDims = CARD_DENSITY_DIMENSIONS[density] ?? CARD_DENSITY_DIMENSIONS.compact;
+      const initVp = viewportRef.current;
+
       setDeskInfo({
         deskId: desk.deskId,
         rootPath: desk.rootPath,
         label: desk.label,
       });
       setEntries(desk.entries);
-      const center = getDeskCenter();
-      const reconciled = reconcileEntriesWithMetadata(
+      setSettings({ ...loadedSettings, cardDensity: density });
+      setCustomThemes(themes);
+
+      const normalized = ensureNormalizedMetadata(
         desk.metadata,
+        desk.rootPath,
         desk.entries.map((e) => e.id),
-        center.x,
-        center.y
+        initVp,
+        initDims
+      );
+      const reconciled = reconcileEntriesWithMetadata(
+        normalized,
+        desk.entries.map((e) => e.id),
+        initVp,
+        initDims
       );
       setHistory(createHistory(reconciled.metadata));
-      setCustomThemes(themes);
-      setSettings(loadedSettings);
+      if (!desk.metadata || desk.metadata.version !== 2 || reconciled.addedCount > 0 || reconciled.removedCount > 0) {
+        void backend.saveDeskMetadata(desk.deskId, reconciled.metadata);
+      }
     });
     return () => {
       active = false;
     };
-  }, [backend, getDeskCenter]);
+  }, [backend]);
 
-  // Live filesystem watcher subscription (new files land in center landing zone)
+  // Background PDF.js page-1 thumbnail renderer for local (non-cloud-only) PDFs
+  useEffect(() => {
+    if (!metadata?.showPreviews) return;
+    let cancelled = false;
+
+    const pdfCandidates = entries.filter(
+      (e) =>
+        e.kind === "file" &&
+        e.extension.toUpperCase() === "PDF" &&
+        !e.isCloudOnly &&
+        !e.thumbnailUrl
+    );
+
+    for (const entry of pdfCandidates) {
+      const cacheKey = `${entry.id}:${entry.modifiedAtMs}`;
+      const cached = getCachedPdfThumbnail(cacheKey);
+      if (cached) {
+        setPdfThumbMap((prev) => (prev[entry.id] === cached ? prev : { ...prev, [entry.id]: cached }));
+        continue;
+      }
+      void renderPdfFirstPageThumbnail(cacheKey, () => backend.readFileBase64(entry)).then(
+        (url) => {
+          if (cancelled || !url) return;
+          setPdfThumbMap((prev) =>
+            prev[entry.id] === url ? prev : { ...prev, [entry.id]: url }
+          );
+        }
+      );
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [backend, entries, metadata?.showPreviews]);
+
+  // Live filesystem watcher subscription
   useEffect(() => {
     let unlisten: (() => void) | null = null;
     let active = true;
@@ -216,12 +306,11 @@ export function App() {
         setEntries(fresh.entries);
         const currentMeta = historyRef.current?.present;
         if (!currentMeta) return;
-        const center = getDeskCenter();
         const res = reconcileEntriesWithMetadata(
           currentMeta,
           fresh.entries.map((e) => e.id),
-          center.x,
-          center.y
+          viewportRef.current,
+          dimsRef.current
         );
         if (res.addedCount > 0 || res.removedCount > 0) {
           setHistory((prev) => (prev ? replaceMetadata(prev, res.metadata) : prev));
@@ -229,8 +318,8 @@ export function App() {
           if (res.addedCount > 0) {
             setToast(
               res.addedCount === 1
-                ? "New file landed in center of Desk"
-                : `${res.addedCount} new files landed in center of Desk`
+                ? "New file landed near the center of Desk"
+                : `${res.addedCount} new files landed near the center of Desk`
             );
           }
         }
@@ -244,7 +333,7 @@ export function App() {
       active = false;
       if (unlisten) unlisten();
     };
-  }, [backend, getDeskCenter]);
+  }, [backend]);
 
   useEffect(() => {
     applyThemeToDocument(activeTheme);
@@ -293,25 +382,19 @@ export function App() {
     []
   );
 
-  // Automatic wake-up check for expired snoozed stacks (wakes toward Desk center)
+  // Automatic wake-up check for expired snoozed stacks
   useEffect(() => {
     const id = window.setInterval(() => {
       const current = historyRef.current?.present;
       if (!current) return;
-      const center = getDeskCenter();
-      const { metadata: next, wokenLabels } = wakeExpiredStacks(
-        current,
-        Date.now(),
-        center.x,
-        center.y
-      );
+      const { metadata: next, wokenLabels } = wakeExpiredStacks(current, Date.now());
       if (wokenLabels.length > 0) {
         commitMetadata(() => next);
         notify(`Woke ${wokenLabels.join(", ")} toward the center of your Desk`);
       }
     }, 15_000);
     return () => window.clearInterval(id);
-  }, [commitMetadata, getDeskCenter, notify]);
+  }, [commitMetadata, notify]);
 
   const openStackTab = useCallback((stackId: string) => {
     setOpenTabs((prev) => (prev.includes(stackId) ? prev : [...prev, stackId]));
@@ -322,13 +405,10 @@ export function App() {
     setContextMenu(null);
   }, []);
 
-  const closeStackTab = useCallback(
-    (stackId: string) => {
-      setOpenTabs((prev) => prev.filter((id) => id !== stackId));
-      setActiveTab((cur) => (cur === stackId ? "desk" : cur));
-    },
-    []
-  );
+  const closeStackTab = useCallback((stackId: string) => {
+    setOpenTabs((prev) => prev.filter((id) => id !== stackId));
+    setActiveTab((cur) => (cur === stackId ? "desk" : cur));
+  }, []);
 
   const handleUndo = useCallback(() => {
     setHistory((prev) => {
@@ -360,10 +440,7 @@ export function App() {
       ] ?? DEFAULT_STACK_PALETTE[1];
 
     commitMetadata((prev) => {
-      const res = groupLooseCardsIntoStack(prev, ids, {
-        color,
-        preserveDropOffsets: false,
-      });
+      const res = groupLooseCardsIntoStack(prev, ids, { color });
       createdStackId = res.stackId;
       return res.metadata;
     });
@@ -405,7 +482,7 @@ export function App() {
     [activeTab, commitMetadata, focusedStackId, metadata, selectedCardId]
   );
 
-  // Global keyboard shortcuts (Space to Peek, Ctrl+W close tab, [/] z-order, Ctrl+Z undo, G group, Esc back-out)
+  // Global keyboard shortcuts
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (isEditableElement(e.target)) return;
@@ -418,9 +495,20 @@ export function App() {
           setPeekCardId(null);
         } else if (selectedCardId) {
           setPeekCardId(selectedCardId);
+        } else if (selectedMulti.size === 1) {
+          setPeekCardId(Array.from(selectedMulti)[0]);
         } else {
-          notify("Select any card, then press Space to Peek");
+          notify("Select a card, then press Space to Peek");
         }
+        return;
+      }
+
+      if (mod && e.key.toLowerCase() === "a" && activeTab === "desk" && metadata) {
+        e.preventDefault();
+        const allLooseIds = Object.keys(metadata.cards);
+        setFocusedStackId(null);
+        setSelectedCardId(null);
+        setSelectedMulti(new Set(allLooseIds));
         return;
       }
 
@@ -462,21 +550,16 @@ export function App() {
       }
 
       if (e.key === "Escape") {
-        if (peekCardId) {
-          setPeekCardId(null);
-        } else if (snoozePickerStackId) {
-          setSnoozePickerStackId(null);
-        } else if (contextMenu) {
-          setContextMenu(null);
-        } else if (themeOpen || snoozedOpen || settingsOpen) {
+        if (peekCardId) setPeekCardId(null);
+        else if (snoozePickerStackId) setSnoozePickerStackId(null);
+        else if (contextMenu) setContextMenu(null);
+        else if (themeOpen || snoozedOpen || settingsOpen) {
           setThemeOpen(false);
           setSnoozedOpen(false);
           setSettingsOpen(false);
-        } else if (editingNoteCardId) {
-          setEditingNoteCardId(null);
-        } else if (editingStackId) {
-          setEditingStackId(null);
-        } else if (focusedStackId) {
+        } else if (editingNoteCardId) setEditingNoteCardId(null);
+        else if (editingStackId) setEditingStackId(null);
+        else if (focusedStackId) {
           setFocusedStackId(null);
           setSelectedCardId(null);
         } else if (selectedCardId || selectedMulti.size > 0) {
@@ -499,10 +582,11 @@ export function App() {
     handleRedo,
     handleReorderCurrentSelection,
     handleUndo,
+    metadata,
     notify,
     peekCardId,
     selectedCardId,
-    selectedMulti.size,
+    selectedMulti,
     settingsOpen,
     snoozePickerStackId,
     snoozedOpen,
@@ -529,6 +613,7 @@ export function App() {
     for (const m of st.members) stackedCardIds.add(m.cardId);
   }
   const looseEntries = entries.filter((e) => !stackedCardIds.has(e.id));
+  const cloudOnlyCount = entries.filter((e) => e.isCloudOnly).length;
 
   const activeStackTab =
     activeTab !== "desk"
@@ -539,6 +624,13 @@ export function App() {
   const snoozePickerStack = snoozePickerStackId
     ? metadata.stacks.find((s) => s.id === snoozePickerStackId) ?? null
     : null;
+
+  function cardDimensionsFor(entry: FileEntry): { width: number; height: number } {
+    if (entry.kind === "note") return { width: dims.noteWidth, height: dims.noteHeight };
+    if (entry.kind === "shortcut")
+      return { width: dims.shortcutWidth, height: dims.shortcutHeight };
+    return { width: dims.width, height: dims.height };
+  }
 
   // ---------- Note & File Operations ----------
 
@@ -574,7 +666,7 @@ export function App() {
   async function handleTrashCard(entry: FileEntry) {
     await backend.trashEntry(entry);
     setEntries((prev) => prev.filter((e) => e.id !== entry.id));
-    commitMetadata((m) => removeCardFromDesk(m, entry.id));
+    commitMetadata((m) => removeCardFromDesk(m, entry.id, viewportRef.current, dimsRef.current));
     if (selectedCardId === entry.id) setSelectedCardId(null);
     if (peekCardId === entry.id) setPeekCardId(null);
     notify(`Moved "${entry.fileName}" to Recycle Bin`);
@@ -584,14 +676,32 @@ export function App() {
     try {
       await backend.saveSettings(nextSettings);
       setSettings(nextSettings);
-      notify(
-        nextSettings.globalHotkey
-          ? `Global hotkey set to ${nextSettings.globalHotkey}`
-          : "Global hotkey disabled"
-      );
+      if (nextSettings.cardDensity !== settings.cardDensity) {
+        notify(`Card size: ${nextSettings.cardDensity}`);
+      } else {
+        notify(
+          nextSettings.globalHotkey
+            ? `Global hotkey set to ${nextSettings.globalHotkey}`
+            : "Global hotkey disabled"
+        );
+      }
     } catch (err) {
       notify(err instanceof Error ? err.message : "Could not save settings");
     }
+  }
+
+  function handleRepackLooseCards() {
+    const looseIds = looseEntries.map((e) => e.id);
+    if (looseIds.length === 0) return;
+    commitMetadata((prev) => ({
+      ...prev,
+      cards: packEntriesIntoNormalizedLayout(
+        looseIds,
+        viewportRef.current,
+        dimsRef.current
+      ),
+    }));
+    notify(`Arranged ${looseIds.length} loose cards to fit screen`);
   }
 
   function handleConfirmSnooze(stackId: string, untilMs: number, summary: string) {
@@ -600,26 +710,21 @@ export function App() {
     closeStackTab(stackId);
     if (focusedStackId === stackId) setFocusedStackId(null);
     commitMetadata((m) => snoozeStack(m, stackId, untilMs));
-    if (stack) {
-      notify(`Snoozed "${stack.label}" (${summary})`);
-    }
+    if (stack) notify(`Snoozed "${stack.label}" (${summary})`);
   }
 
   function handleWakeStack(stackId: string) {
     const stack = metadata!.stacks.find((s) => s.id === stackId);
-    const center = getDeskCenter();
-    const jitterX = Math.round((Math.random() - 0.5) * 36);
-    const jitterY = Math.round((Math.random() - 0.5) * 28);
-    commitMetadata((m) => wakeStack(m, stackId, center.x + jitterX, center.y + jitterY));
+    const jitterX = (Math.random() - 0.5) * 0.04;
+    const jitterY = (Math.random() - 0.5) * 0.04;
+    commitMetadata((m) => wakeStack(m, stackId, 0.48 + jitterX, 0.46 + jitterY));
     setSnoozedOpen(false);
     setActiveTab("desk");
     setFocusedStackId(stackId);
-    if (stack) {
-      notify(`"${stack.label}" woke up toward the center of your Desk`);
-    }
+    if (stack) notify(`"${stack.label}" woke up toward the center of your Desk`);
   }
 
-  // ---------- Pointer Drag Handlers ----------
+  // ---------- Pointer Drag & Ctrl/Shift Multi-Select Handlers ----------
 
   function handleLooseCardPointerDown(
     e: ReactPointerEvent<HTMLDivElement>,
@@ -630,32 +735,80 @@ export function App() {
     setContextMenu(null);
     setThemeOpen(false);
     setSnoozedOpen(false);
+    setSettingsOpen(false);
     setEditingStackId(null);
     setEditingNoteCardId(null);
     setFocusedStackId(null);
-    setSelectedCardId(entry.id);
-    setSelectedMulti(new Set());
 
     const startMeta = historyRef.current.present;
-    const layout = startMeta.cards[entry.id] ?? { x: 460, y: 220, zIndex: 10 };
-    const origX = layout.x;
-    const origY = layout.y;
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const cardEl = e.currentTarget;
-    const cardW = cardEl.offsetWidth;
-    const cardH = cardEl.offsetHeight;
+    const looseIds = looseEntries.map((le) => le.id);
 
-    const lifted = bringLooseCardToFront(startMeta, entry.id);
-    if (lifted !== startMeta) {
-      previewMetadata(() => lifted);
+    // Ctrl+Click toggles membership in multi-selection without starting drag
+    if (e.ctrlKey || e.metaKey) {
+      const nextSet = new Set(selectedMulti);
+      if (selectedCardId && startMeta.cards[selectedCardId]) {
+        nextSet.add(selectedCardId);
+      }
+      if (nextSet.has(entry.id)) {
+        nextSet.delete(entry.id);
+      } else {
+        nextSet.add(entry.id);
+      }
+      selectionAnchorRef.current = entry.id;
+      setSelectedMulti(nextSet);
+      setSelectedCardId(nextSet.size === 1 ? Array.from(nextSet)[0] : null);
+      return;
     }
 
+    // Shift+Click selects a visual reading-order range from anchor to clicked card
+    if (e.shiftKey) {
+      const anchor = selectionAnchorRef.current ?? selectedCardId ?? entry.id;
+      const range = getReadingOrderRange(startMeta, looseIds, anchor, entry.id);
+      setSelectedMulti(new Set(range));
+      setSelectedCardId(range.length === 1 ? range[0] : null);
+      return;
+    }
+
+    // Determine whether we are dragging a multi-selection or a single card
+    const isDraggingGroup = selectedMulti.size >= 2 && selectedMulti.has(entry.id);
+    const activeIds = isDraggingGroup ? Array.from(selectedMulti) : [entry.id];
+
+    if (!isDraggingGroup) {
+      selectionAnchorRef.current = entry.id;
+      setSelectedCardId(entry.id);
+      setSelectedMulti(new Set());
+    }
+
+    const vp = viewportRef.current;
+    const curDims = dimsRef.current;
+
+    // Snapshot initial pixel positions for every card being moved
+    const initialPx: Record<string, { x: number; y: number; w: number; h: number }> = {};
+    for (const id of activeIds) {
+      const itemEntry = entryMap.get(id);
+      const layout = startMeta.cards[id];
+      if (!itemEntry || !layout) continue;
+      const cd = cardDimensionsFor(itemEntry);
+      const px = normToCardPx(layout.x, layout.y, vp, cd.width, cd.height);
+      initialPx[id] = { x: px.x, y: px.y, w: cd.width, h: cd.height };
+    }
+    const leadInit = initialPx[entry.id];
+    if (!leadInit) return;
+
+    const lifted =
+      activeIds.length > 1
+        ? bringLooseCardsToFront(startMeta, activeIds)
+        : bringLooseCardToFront(startMeta, entry.id);
+    if (lifted !== startMeta) previewMetadata(() => lifted);
+
+    const startX = e.clientX;
+    const startY = e.clientY;
     let moved = false;
     let hoverTimer: number | null = null;
     let currentHoverCardId: string | null = null;
     let readyMergeId: string | null = null;
     let activeDropStackId: string | null = null;
+    let lastLeadPx = { x: leadInit.x, y: leadInit.y };
 
     function clearHoverState() {
       if (hoverTimer !== null) {
@@ -674,23 +827,37 @@ export function App() {
       const dy = ev.clientY - startY;
       if (!moved && Math.hypot(dx, dy) > 4) {
         moved = true;
-        setDraggingCardId(entry.id);
+        setDraggingCardIds(new Set(activeIds));
       }
       if (!moved) return;
 
+      const curVp = viewportRef.current;
+      const batchNorm: Record<string, { x: number; y: number }> = {};
+      for (const id of activeIds) {
+        const init = initialPx[id];
+        if (!init) continue;
+        const nextPxX = clamp(init.x + dx, 8, Math.max(8, curVp.width - init.w - 8));
+        const nextPxY = clamp(init.y + dy, 8, Math.max(8, curVp.height - init.h - 8));
+        if (id === entry.id) {
+          lastLeadPx = { x: nextPxX, y: nextPxY };
+        }
+        batchNorm[id] = cardPxToNorm(nextPxX, nextPxY, curVp, init.w, init.h);
+      }
+
+      if (activeIds.length === 1) {
+        const p = batchNorm[entry.id];
+        previewMetadata((prev) => moveLooseCard(prev, entry.id, p.x, p.y));
+      } else {
+        previewMetadata((prev) => moveLooseCardsBatch(prev, batchNorm));
+      }
+
       const canvasEl = canvasRef.current;
-      const maxX = canvasEl ? canvasEl.clientWidth - cardW - 8 : 1600;
-      const maxY = canvasEl ? canvasEl.clientHeight - cardH - 8 : 900;
-      const nextX = clamp(origX + dx, 8, Math.max(8, maxX));
-      const nextY = clamp(origY + dy, 8, Math.max(8, maxY));
-
-      previewMetadata((prev) => moveLooseCard(prev, entry.id, nextX, nextY));
-
       if (!canvasEl) return;
       const cRect = canvasEl.getBoundingClientRect();
-      const centerX = cRect.left + nextX + cardW / 2;
-      const centerY = cRect.top + nextY + cardH / 2;
+      const centerX = cRect.left + lastLeadPx.x + leadInit.w / 2;
+      const centerY = cRect.top + lastLeadPx.y + leadInit.h / 2;
 
+      // 1. Check existing Stacks (immediate drop target for single OR multi-selection!)
       let hitStackId: string | null = null;
       const stackEls = canvasEl.querySelectorAll<HTMLElement>("[data-stack-id]");
       for (const sEl of stackEls) {
@@ -715,43 +882,47 @@ export function App() {
         return;
       }
 
-      let hitCardId: string | null = null;
-      const cardEls = canvasEl.querySelectorAll<HTMLElement>(
-        ".desk-canvas > [data-card-id]"
-      );
-      for (const otherEl of cardEls) {
-        const otherId = otherEl.dataset.cardId;
-        if (!otherId || otherId === entry.id) continue;
-        const r = otherEl.getBoundingClientRect();
-        if (
-          centerX >= r.left &&
-          centerX <= r.right &&
-          centerY >= r.top &&
-          centerY <= r.bottom
-        ) {
-          hitCardId = otherId;
-          break;
+      // 2. For single-card drag, check other loose cards for ~380ms hover-hold grouping
+      if (activeIds.length === 1) {
+        let hitCardId: string | null = null;
+        const cardEls = canvasEl.querySelectorAll<HTMLElement>(
+          ".desk-canvas > [data-card-id]"
+        );
+        for (const otherEl of cardEls) {
+          const otherId = otherEl.dataset.cardId;
+          if (!otherId || otherId === entry.id) continue;
+          const r = otherEl.getBoundingClientRect();
+          if (
+            centerX >= r.left &&
+            centerX <= r.right &&
+            centerY >= r.top &&
+            centerY <= r.bottom
+          ) {
+            hitCardId = otherId;
+            break;
+          }
+        }
+
+        if (hitCardId) {
+          if (currentHoverCardId !== hitCardId) {
+            clearHoverState();
+            currentHoverCardId = hitCardId;
+            hoverTimer = window.setTimeout(() => {
+              readyMergeId = hitCardId;
+              setMergeReadyCardId(hitCardId);
+            }, 380);
+          }
+          return;
         }
       }
 
-      if (hitCardId) {
-        if (currentHoverCardId !== hitCardId) {
-          clearHoverState();
-          currentHoverCardId = hitCardId;
-          hoverTimer = window.setTimeout(() => {
-            readyMergeId = hitCardId;
-            setMergeReadyCardId(hitCardId);
-          }, 380);
-        }
-      } else if (currentHoverCardId || activeDropStackId) {
-        clearHoverState();
-      }
+      if (currentHoverCardId || activeDropStackId) clearHoverState();
     }
 
     function onUp() {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
-      setDraggingCardId(null);
+      setDraggingCardIds(new Set());
 
       const finalDropStackId = activeDropStackId;
       const finalMergeId = readyMergeId;
@@ -764,16 +935,17 @@ export function App() {
 
       const currentMeta = historyRef.current?.present;
       if (!currentMeta) return;
-      const droppedLayout = currentMeta.cards[entry.id];
 
-      if (finalDropStackId && droppedLayout) {
+      // Case A: Dropped single OR multi-selected cards onto an existing Stack
+      if (finalDropStackId) {
         const targetStack = startMeta.stacks.find((s) => s.id === finalDropStackId);
         if (targetStack) {
-          const relDx = droppedLayout.x - targetStack.x;
-          const relDy = droppedLayout.y - targetStack.y;
-          const next = addLooseCardToStack(
+          const stPx = normToStackPx(targetStack, viewportRef.current, curDims);
+          const relDx = lastLeadPx.x - stPx.x;
+          const relDy = lastLeadPx.y - stPx.y;
+          const next = addLooseCardsToStack(
             startMeta,
-            entry.id,
+            activeIds,
             finalDropStackId,
             relDx,
             relDy
@@ -782,34 +954,48 @@ export function App() {
             prev ? pushMetadata({ ...prev, present: startMeta }, next) : prev
           );
           persist(next);
+          setSelectedMulti(new Set());
           setFocusedStackId(finalDropStackId);
           setSelectedCardId(entry.id);
-          notify(`Added "${entry.fileName}" to "${targetStack.label}"`);
+          notify(
+            activeIds.length === 1
+              ? `Added "${entry.fileName}" to "${targetStack.label}"`
+              : `Added ${activeIds.length} cards to "${targetStack.label}"`
+          );
           return;
         }
       }
 
-      if (finalMergeId && droppedLayout) {
+      // Case B: Hover-hold merge onto another loose Card
+      if (finalMergeId && activeIds.length === 1) {
         const targetLayout = startMeta.cards[finalMergeId];
-        if (targetLayout) {
+        const targetEntry = entryMap.get(finalMergeId);
+        if (targetLayout && targetEntry) {
+          const targetDims = cardDimensionsFor(targetEntry);
+          const targetPx = normToCardPx(
+            targetLayout.x,
+            targetLayout.y,
+            viewportRef.current,
+            targetDims.width,
+            targetDims.height
+          );
           const color =
             activeTheme.stackPalette[
               startMeta.stacks.length % activeTheme.stackPalette.length
             ] ?? DEFAULT_STACK_PALETTE[0];
-          const withDraggedPos = moveLooseCard(
-            startMeta,
-            entry.id,
-            droppedLayout.x,
-            droppedLayout.y
-          );
           const { metadata: grouped, stackId } = groupLooseCardsIntoStack(
-            withDraggedPos,
+            startMeta,
             [finalMergeId, entry.id],
             {
               color,
-              anchorX: targetLayout.x,
-              anchorY: targetLayout.y,
-              preserveDropOffsets: true,
+              anchorNx: targetLayout.x,
+              anchorNy: targetLayout.y,
+              dropPixelOffsets: {
+                [entry.id]: {
+                  dx: lastLeadPx.x - targetPx.x,
+                  dy: lastLeadPx.y - targetPx.y,
+                },
+              },
             }
           );
           setHistory((prev) =>
@@ -823,6 +1009,7 @@ export function App() {
         }
       }
 
+      // Case C: Normal move (single or group) — commit single undo checkpoint
       setHistory((prev) =>
         prev ? pushMetadata({ ...prev, present: startMeta }, currentMeta) : prev
       );
@@ -842,19 +1029,20 @@ export function App() {
     setContextMenu(null);
     setThemeOpen(false);
     setSnoozedOpen(false);
+    setSettingsOpen(false);
     setSelectedMulti(new Set());
 
     const startMeta = historyRef.current.present;
-    const origX = stack.x;
-    const origY = stack.y;
+    const curVp = viewportRef.current;
+    const curDims = dimsRef.current;
+    const origPx = normToStackPx(stack, curVp, curDims);
+    const fp = getStackFootprint(stack, curDims);
     const startX = e.clientX;
     const startY = e.clientY;
     let moved = false;
 
     const lifted = bringStackToFront(startMeta, stack.id);
-    if (lifted !== startMeta) {
-      previewMetadata(() => lifted);
-    }
+    if (lifted !== startMeta) previewMetadata(() => lifted);
 
     function onMove(ev: PointerEvent) {
       const dx = ev.clientX - startX;
@@ -865,13 +1053,11 @@ export function App() {
       }
       if (!moved) return;
 
-      const canvasEl = canvasRef.current;
-      const maxX = canvasEl ? canvasEl.clientWidth - 160 : 1600;
-      const maxY = canvasEl ? canvasEl.clientHeight - 170 : 900;
-      const nextX = clamp(origX + dx, 8, Math.max(8, maxX));
-      const nextY = clamp(origY + dy, 40, Math.max(40, maxY));
-
-      previewMetadata((prev) => moveStack(prev, stack.id, nextX, nextY));
+      const vp = viewportRef.current;
+      const nextPxX = clamp(origPx.x + dx, 12, Math.max(12, vp.width - fp.width - 12));
+      const nextPxY = clamp(origPx.y + dy, 40, Math.max(40, vp.height - fp.height - 12));
+      const nextNorm = stackPxToNorm(nextPxX, nextPxY, stack, vp, curDims);
+      previewMetadata((prev) => moveStack(prev, stack.id, nextNorm.x, nextNorm.y));
     }
 
     function onUp() {
@@ -911,6 +1097,7 @@ export function App() {
     setContextMenu(null);
     setThemeOpen(false);
     setSnoozedOpen(false);
+    setSettingsOpen(false);
     setSelectedCardId(member.cardId);
 
     const startMeta = historyRef.current.present;
@@ -949,18 +1136,25 @@ export function App() {
       if (!moved) return;
 
       if (Math.hypot(lastDx, lastDy) > PULL_OUT_THRESHOLD) {
-        const canvasEl = canvasRef.current;
-        const maxX = canvasEl ? canvasEl.clientWidth - 148 : 1600;
-        const maxY = canvasEl ? canvasEl.clientHeight - 164 : 900;
-        const worldX = clamp(stack.x + lastDx, 8, Math.max(8, maxX));
-        const worldY = clamp(stack.y + lastDy, 8, Math.max(8, maxY));
+        const vp = viewportRef.current;
+        const curDims = dimsRef.current;
+        const stPx = normToStackPx(stack, vp, curDims);
+        const worldNorm = cardPxToNorm(
+          stPx.x + lastDx,
+          stPx.y + lastDy,
+          vp,
+          curDims.width,
+          curDims.height
+        );
 
         const { metadata: detached, dissolved } = detachStackMember(
           startMeta,
           stack.id,
           member.cardId,
-          worldX,
-          worldY
+          worldNorm.x,
+          worldNorm.y,
+          vp,
+          curDims
         );
         setHistory((prev) =>
           prev ? pushMetadata({ ...prev, present: startMeta }, detached) : prev
@@ -1001,6 +1195,7 @@ export function App() {
     setContextMenu(null);
     setThemeOpen(false);
     setSnoozedOpen(false);
+    setSettingsOpen(false);
     setSelectedCardId(member.cardId);
 
     const startMeta = historyRef.current.present;
@@ -1017,14 +1212,12 @@ export function App() {
       const dy = ev.clientY - startY;
       if (!moved && Math.hypot(dx, dy) > 3) {
         moved = true;
-        setDraggingCardId(member.cardId);
+        setDraggingCardIds(new Set([member.cardId]));
       }
       if (!moved) return;
-      const canvasEl = canvasRef.current;
-      const maxX = canvasEl ? canvasEl.clientWidth - cardW - 12 : 1600;
-      const maxY = canvasEl ? canvasEl.clientHeight - cardH - 12 : 900;
-      const nextX = clamp(origX + dx, 12, Math.max(12, maxX));
-      const nextY = clamp(origY + dy, 64, Math.max(64, maxY));
+      const vp = viewportRef.current;
+      const nextX = clamp(origX + dx, 12, Math.max(12, vp.width - cardW - 12));
+      const nextY = clamp(origY + dy, 64, Math.max(64, vp.height - cardH - 12));
       previewMetadata((prev) =>
         moveStackMemberInTab(prev, stack.id, member.cardId, nextX, nextY)
       );
@@ -1033,7 +1226,7 @@ export function App() {
     function onUp() {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
-      setDraggingCardId(null);
+      setDraggingCardIds(new Set());
       if (!moved) return;
       const currentMeta = historyRef.current?.present;
       if (!currentMeta) return;
@@ -1054,11 +1247,14 @@ export function App() {
     setContextMenu(null);
     setThemeOpen(false);
     setSnoozedOpen(false);
+    setSettingsOpen(false);
     setEditingStackId(null);
     setEditingNoteCardId(null);
     setFocusedStackId(null);
     setSelectedCardId(null);
-    setSelectedMulti(new Set());
+    if (!e.ctrlKey && !e.metaKey) {
+      setSelectedMulti(new Set());
+    }
 
     if (activeTab !== "desk") return;
 
@@ -1067,6 +1263,7 @@ export function App() {
     const cRect = canvasEl.getBoundingClientRect();
     const startX = e.clientX - cRect.left;
     const startY = e.clientY - cRect.top;
+    const baseSelection = e.ctrlKey || e.metaKey ? new Set(selectedMulti) : new Set<string>();
     let activeLasso = false;
 
     function onMove(ev: PointerEvent) {
@@ -1087,12 +1284,15 @@ export function App() {
 
       const currentMeta = historyRef.current?.present;
       if (!currentMeta) return;
-      const hits = new Set<string>();
+      const vp = viewportRef.current;
+      const hits = new Set(baseSelection);
       for (const entry of looseEntries) {
         const l = currentMeta.cards[entry.id];
         if (!l) continue;
-        const cx = l.x + 70;
-        const cy = l.y + 78;
+        const cd = cardDimensionsFor(entry);
+        const px = normToCardPx(l.x, l.y, vp, cd.width, cd.height);
+        const cx = px.x + cd.width / 2;
+        const cy = px.y + cd.height / 2;
         if (
           cx >= rect.x &&
           cx <= rect.x + rect.width &&
@@ -1154,8 +1354,8 @@ export function App() {
     setEntries((prev) => [...prev, note]);
 
     if (activeStackTab) {
-      const tabX = 40 + (activeStackTab.members.length % 5) * 164;
-      const tabY = 76 + Math.floor(activeStackTab.members.length / 5) * 176;
+      const tabX = 32 + (activeStackTab.members.length % 6) * 136;
+      const tabY = 72 + Math.floor(activeStackTab.members.length / 6) * 150;
       commitMetadata((prev) =>
         addCardToStackInTab(prev, activeStackTab.id, note.id, tabX, tabY)
       );
@@ -1165,16 +1365,15 @@ export function App() {
       return;
     }
 
-    const center = getDeskCenter();
-    const jitterX = Math.round((Math.random() - 0.5) * 44);
-    const jitterY = Math.round((Math.random() - 0.5) * 32);
+    const jitterX = (Math.random() - 0.5) * 0.04;
+    const jitterY = (Math.random() - 0.5) * 0.04;
     commitMetadata((prev) => ({
       ...prev,
       cards: {
         ...prev.cards,
         [note.id]: {
-          x: center.x + jitterX,
-          y: center.y + jitterY,
+          x: clamp(0.5 + jitterX, 0.05, 0.95),
+          y: clamp(0.48 + jitterY, 0.05, 0.95),
           zIndex: getMaxDeskZ(prev) + 1,
         },
       },
@@ -1182,7 +1381,7 @@ export function App() {
     setFocusedStackId(null);
     setSelectedCardId(note.id);
     setEditingNoteCardId(note.id);
-    notify(`Created ${note.fileName} in center landing zone`);
+    notify(`Created ${note.fileName}`);
   }
 
   // ---------- Context Menu Builder ----------
@@ -1270,10 +1469,26 @@ export function App() {
           label: `Remove from "${stack.label}"`,
           onSelect: () => {
             const member = stack.members.find((m) => m.cardId === cardId);
-            const worldX = stack.x + (member?.dx ?? 0) + 150;
-            const worldY = stack.y + (member?.dy ?? 0);
+            const vp = viewportRef.current;
+            const curDims = dimsRef.current;
+            const stPx = normToStackPx(stack, vp, curDims);
+            const worldNorm = cardPxToNorm(
+              stPx.x + (member?.dx ?? 0) + curDims.width + 24,
+              stPx.y + (member?.dy ?? 0),
+              vp,
+              curDims.width,
+              curDims.height
+            );
             commitMetadata((prev) => {
-              const res = detachStackMember(prev, stackId, cardId, worldX, worldY);
+              const res = detachStackMember(
+                prev,
+                stackId,
+                cardId,
+                worldNorm.x,
+                worldNorm.y,
+                vp,
+                curDims
+              );
               if (res.dissolved) {
                 setFocusedStackId(null);
                 closeStackTab(stackId);
@@ -1399,7 +1614,9 @@ export function App() {
           label: "Ungroup Stack",
           onSelect: () => {
             closeStackTab(stackId);
-            commitMetadata((m) => ungroupStack(m, stackId));
+            commitMetadata((m) =>
+              ungroupStack(m, stackId, viewportRef.current, dimsRef.current)
+            );
             if (focusedStackId === stackId) setFocusedStackId(null);
             notify(`Ungrouped "${stack.label}"`);
           },
@@ -1520,6 +1737,13 @@ export function App() {
         disabled: activeTab !== "desk" || selectedMulti.size < 2,
         onSelect: handleGroupSelected,
       },
+      {
+        kind: "item",
+        id: "repack",
+        label: "Arrange Loose Cards to Fit Screen",
+        disabled: activeTab !== "desk" || looseEntries.length === 0,
+        onSelect: handleRepackLooseCards,
+      },
       { kind: "divider", id: "d1" },
       {
         kind: "item",
@@ -1622,7 +1846,7 @@ export function App() {
             onClick={handleGroupSelected}
           >
             <Layers size={16} strokeWidth={1.65} />
-            Group
+            Group{selectedMulti.size >= 2 ? ` (${selectedMulti.size})` : ""}
           </button>
           <button
             type="button"
@@ -1655,6 +1879,7 @@ export function App() {
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => {
               setThemeOpen(false);
+              setSettingsOpen(false);
               setSnoozedOpen((o) => !o);
             }}
           >
@@ -1678,7 +1903,7 @@ export function App() {
           <button
             type="button"
             className={`ui-btn${settingsOpen ? " ui-btn-active" : ""}`}
-            title="Settings & Global Hotkey"
+            title="Settings, Card Size & Global Hotkey"
             aria-label="Settings"
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => {
@@ -1766,12 +1991,14 @@ export function App() {
                 <CardItem
                   key={member.cardId}
                   entry={entry}
+                  dims={dims}
                   x={member.tabX}
                   y={member.tabY}
                   zIndex={member.zIndex}
                   concealed={!metadata.showPreviews || activeStackTab.hidePreviews}
                   selected={selectedCardId === member.cardId}
-                  dragging={draggingCardId === member.cardId}
+                  dragging={draggingCardIds.has(member.cardId)}
+                  resolvedThumbnailUrl={pdfThumbMap[entry.id]}
                   editingNote={editingNoteCardId === member.cardId}
                   onCommitNote={(content) => void handleSaveNote(member.cardId, content)}
                   onCancelEditNote={() => setEditingNoteCardId(null)}
@@ -1802,119 +2029,123 @@ export function App() {
           </>
         ) : (
           <>
-            <div
-              className={`landing-zone${draggingCardId ? " is-active" : ""}`}
-              aria-hidden="true"
-            >
-              <span className="landing-zone-label">
-                Center landing zone · incoming &amp; waking items
-              </span>
-            </div>
-
-            {visibleStacks.map((stack) => (
-              <StackGroup
-                key={stack.id}
-                stack={stack}
-                entryMap={entryMap}
-                globalShowPreviews={metadata.showPreviews}
-                focused={focusedStackId === stack.id}
-                selectedCardId={selectedCardId}
-                draggingStack={draggingStackId === stack.id}
-                dropTarget={dropTargetStackId === stack.id}
-                nudgingCardId={nudgingCardId}
-                detachReadyCardId={detachReadyCardId}
-                editingNoteCardId={editingNoteCardId}
-                stackPalette={activeTheme.stackPalette}
-                editingLabel={editingStackId === stack.id}
-                onStartEditLabel={() => {
-                  setFocusedStackId(stack.id);
-                  setEditingStackId(stack.id);
-                }}
-                onCommitLabel={(nextLabel) => {
-                  setEditingStackId(null);
-                  if (nextLabel.trim() && nextLabel.trim() !== stack.label) {
-                    commitMetadata((m) => renameStack(m, stack.id, nextLabel));
-                    notify(`Renamed stack to "${nextLabel.trim()}"`);
+            {visibleStacks.map((stack) => {
+              const stPx = normToStackPx(stack, viewport, dims);
+              return (
+                <StackGroup
+                  key={stack.id}
+                  stack={stack}
+                  pxX={stPx.x}
+                  pxY={stPx.y}
+                  dims={dims}
+                  entryMap={entryMap}
+                  pdfThumbMap={pdfThumbMap}
+                  globalShowPreviews={metadata.showPreviews}
+                  focused={focusedStackId === stack.id}
+                  selectedCardId={selectedCardId}
+                  draggingStack={draggingStackId === stack.id}
+                  dropTarget={dropTargetStackId === stack.id}
+                  nudgingCardId={nudgingCardId}
+                  detachReadyCardId={detachReadyCardId}
+                  editingNoteCardId={editingNoteCardId}
+                  stackPalette={activeTheme.stackPalette}
+                  editingLabel={editingStackId === stack.id}
+                  onStartEditLabel={() => {
+                    setFocusedStackId(stack.id);
+                    setEditingStackId(stack.id);
+                  }}
+                  onCommitLabel={(nextLabel) => {
+                    setEditingStackId(null);
+                    if (nextLabel.trim() && nextLabel.trim() !== stack.label) {
+                      commitMetadata((m) => renameStack(m, stack.id, nextLabel));
+                      notify(`Renamed stack to "${nextLabel.trim()}"`);
+                    }
+                  }}
+                  onCancelEditLabel={() => setEditingStackId(null)}
+                  onSelectColor={(color) => {
+                    commitMetadata((m) => setStackColor(m, stack.id, color));
+                  }}
+                  onOpenTab={() => openStackTab(stack.id)}
+                  onSnooze={() => setSnoozePickerStackId(stack.id)}
+                  onTidy={() => {
+                    commitMetadata((m) => tidyStack(m, stack.id));
+                    notify(`Tidied "${stack.label}"`);
+                  }}
+                  onTogglePreviews={() => {
+                    commitMetadata((m) => toggleStackPreviews(m, stack.id));
+                  }}
+                  onUngroup={() => {
+                    closeStackTab(stack.id);
+                    commitMetadata((m) =>
+                      ungroupStack(m, stack.id, viewportRef.current, dimsRef.current)
+                    );
+                    setFocusedStackId(null);
+                    notify(`Ungrouped "${stack.label}"`);
+                  }}
+                  onCommitNote={(cardId, content) => void handleSaveNote(cardId, content)}
+                  onCancelEditNote={() => setEditingNoteCardId(null)}
+                  onStackDragStart={(e) => handleStackWholeDragStart(e, stack)}
+                  onMemberPointerDown={(e, member) =>
+                    handleStackMemberPointerDown(e, stack, member)
                   }
-                }}
-                onCancelEditLabel={() => setEditingStackId(null)}
-                onSelectColor={(color) => {
-                  commitMetadata((m) => setStackColor(m, stack.id, color));
-                }}
-                onOpenTab={() => openStackTab(stack.id)}
-                onSnooze={() => setSnoozePickerStackId(stack.id)}
-                onTidy={() => {
-                  commitMetadata((m) => tidyStack(m, stack.id));
-                  notify(`Tidied "${stack.label}"`);
-                }}
-                onTogglePreviews={() => {
-                  commitMetadata((m) => toggleStackPreviews(m, stack.id));
-                }}
-                onUngroup={() => {
-                  closeStackTab(stack.id);
-                  commitMetadata((m) => ungroupStack(m, stack.id));
-                  setFocusedStackId(null);
-                  notify(`Ungrouped "${stack.label}"`);
-                }}
-                onCommitNote={(cardId, content) => void handleSaveNote(cardId, content)}
-                onCancelEditNote={() => setEditingNoteCardId(null)}
-                onStackDragStart={(e) => handleStackWholeDragStart(e, stack)}
-                onMemberPointerDown={(e, member) =>
-                  handleStackMemberPointerDown(e, stack, member)
-                }
-                onMemberDoubleClick={(e, entry) => {
-                  e.stopPropagation();
-                  if (focusedStackId !== stack.id) {
-                    openStackTab(stack.id);
-                    return;
-                  }
-                  void handleOpenEntry(entry);
-                }}
-                onStackContextMenu={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setFocusedStackId(stack.id);
-                  setContextMenu({
-                    x: e.clientX,
-                    y: e.clientY,
-                    target: { kind: "stack", stackId: stack.id },
-                  });
-                }}
-                onMemberContextMenu={(e, entry) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setFocusedStackId(stack.id);
-                  setSelectedCardId(entry.id);
-                  setContextMenu({
-                    x: e.clientX,
-                    y: e.clientY,
-                    target: {
-                      kind: "stack-member",
-                      stackId: stack.id,
-                      cardId: entry.id,
-                    },
-                  });
-                }}
-              />
-            ))}
+                  onMemberDoubleClick={(e, entry) => {
+                    e.stopPropagation();
+                    if (focusedStackId !== stack.id) {
+                      openStackTab(stack.id);
+                      return;
+                    }
+                    void handleOpenEntry(entry);
+                  }}
+                  onStackContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setFocusedStackId(stack.id);
+                    setContextMenu({
+                      x: e.clientX,
+                      y: e.clientY,
+                      target: { kind: "stack", stackId: stack.id },
+                    });
+                  }}
+                  onMemberContextMenu={(e, entry) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setFocusedStackId(stack.id);
+                    setSelectedCardId(entry.id);
+                    setContextMenu({
+                      x: e.clientX,
+                      y: e.clientY,
+                      target: {
+                        kind: "stack-member",
+                        stackId: stack.id,
+                        cardId: entry.id,
+                      },
+                    });
+                  }}
+                />
+              );
+            })}
 
             {looseEntries.map((entry) => {
               const layout = metadata.cards[entry.id] ?? {
-                x: 460,
-                y: 220,
+                x: 0.5,
+                y: 0.5,
                 zIndex: 10,
               };
+              const cd = cardDimensionsFor(entry);
+              const px = normToCardPx(layout.x, layout.y, viewport, cd.width, cd.height);
               return (
                 <CardItem
                   key={entry.id}
                   entry={entry}
-                  x={layout.x}
-                  y={layout.y}
+                  dims={dims}
+                  x={px.x}
+                  y={px.y}
                   zIndex={layout.zIndex}
                   concealed={!metadata.showPreviews || Boolean(layout.hidePreview)}
                   selected={selectedCardId === entry.id || selectedMulti.has(entry.id)}
-                  dragging={draggingCardId === entry.id}
+                  dragging={draggingCardIds.has(entry.id)}
                   mergeReady={mergeReadyCardId === entry.id}
+                  resolvedThumbnailUrl={pdfThumbMap[entry.id]}
                   editingNote={editingNoteCardId === entry.id}
                   onCommitNote={(content) => void handleSaveNote(entry.id, content)}
                   onCancelEditNote={() => setEditingNoteCardId(null)}
@@ -1927,7 +2158,10 @@ export function App() {
                     e.preventDefault();
                     e.stopPropagation();
                     setFocusedStackId(null);
-                    setSelectedCardId(entry.id);
+                    if (!selectedMulti.has(entry.id)) {
+                      setSelectedMulti(new Set());
+                      setSelectedCardId(entry.id);
+                    }
                     setContextMenu({
                       x: e.clientX,
                       y: e.clientY,
@@ -1973,9 +2207,12 @@ export function App() {
         <SettingsPopover
           open={settingsOpen}
           rootPath={deskInfo.rootPath}
+          itemCount={entries.length}
+          cloudOnlyCount={cloudOnlyCount}
           mode={backend.mode}
           settings={settings}
           onSaveSettings={handleSaveSettings}
+          onRepackDesk={handleRepackLooseCards}
           onClose={() => setSettingsOpen(false)}
         />
 
@@ -1987,6 +2224,7 @@ export function App() {
 
         <PeekModal
           entry={peekEntry}
+          loadFileBase64={(entry) => backend.readFileBase64(entry)}
           onClose={() => setPeekCardId(null)}
           onOpenExternal={(entry) => void backend.openEntry(entry).then(notify)}
           onSaveNote={(id, content) => void handleSaveNote(id, content)}

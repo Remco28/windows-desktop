@@ -1,4 +1,41 @@
 export type CardKind = "file" | "folder" | "shortcut" | "note";
+export type CardDensity = "compact" | "standard" | "roomy";
+
+export interface CardDimensions {
+  width: number;
+  height: number;
+  noteWidth: number;
+  noteHeight: number;
+  shortcutWidth: number;
+  shortcutHeight: number;
+}
+
+export const CARD_DENSITY_DIMENSIONS: Record<CardDensity, CardDimensions> = {
+  compact: {
+    width: 96,
+    height: 112,
+    noteWidth: 96,
+    noteHeight: 96,
+    shortcutWidth: 88,
+    shortcutHeight: 96,
+  },
+  standard: {
+    width: 116,
+    height: 132,
+    noteWidth: 112,
+    noteHeight: 112,
+    shortcutWidth: 100,
+    shortcutHeight: 108,
+  },
+  roomy: {
+    width: 136,
+    height: 152,
+    noteWidth: 128,
+    noteHeight: 128,
+    shortcutWidth: 112,
+    shortcutHeight: 116,
+  },
+};
 
 export interface FileEntry {
   id: string;
@@ -8,14 +45,16 @@ export interface FileEntry {
   extension: string;
   sizeBytes: number;
   modifiedAtMs: number;
+  isCloudOnly?: boolean;
   previewHeading?: string;
   previewText?: string;
   fullText?: string;
   thumbnailKind?: "garden" | "ui";
   thumbnailUrl?: string;
-  itemCount?: number;
+  itemCount?: number | null;
 }
 
+/** Normalized 0..1 Desk position (maps cleanly across ultrawides and window resizes). */
 export interface CardLayout {
   x: number;
   y: number;
@@ -25,6 +64,7 @@ export interface CardLayout {
 
 export interface StackMemberLayout {
   cardId: string;
+  /** Exact pixel offset inside the Stack so peeking edges never distort on resize. */
   dx: number;
   dy: number;
   zIndex: number;
@@ -36,6 +76,7 @@ export interface StackData {
   id: string;
   label: string;
   color: string;
+  /** Normalized 0..1 Desk anchor position. */
   x: number;
   y: number;
   zIndex: number;
@@ -46,6 +87,16 @@ export interface StackData {
 }
 
 export interface DeskMetadata {
+  version: 2;
+  deskPath: string;
+  activeThemeId: string;
+  showPreviews: boolean;
+  cards: Record<string, CardLayout>;
+  stacks: StackData[];
+}
+
+/** Legacy v1 metadata (stored raw pixel coordinates before v1.1). */
+export interface LegacyDeskMetadataV1 {
   version: 1;
   deskPath: string;
   activeThemeId: string;
@@ -59,10 +110,20 @@ export interface DeskSnapshot {
   rootPath: string;
   label: string;
   entries: FileEntry[];
-  metadata: DeskMetadata;
+  metadata: DeskMetadata | LegacyDeskMetadataV1 | null;
+}
+
+export interface WindowBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  maximized: boolean;
 }
 
 export interface AppSettings {
   globalHotkey: string | null;
   customDeskPath: string | null;
+  cardDensity: CardDensity;
+  windowBounds?: WindowBounds | null;
 }

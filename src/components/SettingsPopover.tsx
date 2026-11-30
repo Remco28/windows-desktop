@@ -1,13 +1,16 @@
 import { useEffect, useState } from "react";
-import { Keyboard, X } from "lucide-react";
-import type { AppSettings } from "../backend/types";
+import { Keyboard, LayoutGrid, X } from "lucide-react";
+import type { AppSettings, CardDensity } from "../backend/types";
 
 interface SettingsPopoverProps {
   open: boolean;
   rootPath: string;
+  itemCount: number;
+  cloudOnlyCount: number;
   mode: "tauri" | "mock";
   settings: AppSettings;
   onSaveSettings: (next: AppSettings) => Promise<void>;
+  onRepackDesk: () => void;
   onClose: () => void;
 }
 
@@ -18,12 +21,21 @@ const HOTKEY_PRESETS = [
   { label: "Disabled", value: "" },
 ];
 
+const DENSITY_OPTIONS: Array<{ id: CardDensity; label: string }> = [
+  { id: "compact", label: "Compact" },
+  { id: "standard", label: "Standard" },
+  { id: "roomy", label: "Roomy" },
+];
+
 export function SettingsPopover({
   open,
   rootPath,
+  itemCount,
+  cloudOnlyCount,
   mode,
   settings,
   onSaveSettings,
+  onRepackDesk,
   onClose,
 }: SettingsPopoverProps) {
   const [hotkeyDraft, setHotkeyDraft] = useState(settings.globalHotkey ?? "");
@@ -43,6 +55,15 @@ export function SettingsPopover({
         ...settings,
         globalHotkey: cleaned.length > 0 ? cleaned : null,
       });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function applyDensity(density: CardDensity) {
+    setSaving(true);
+    try {
+      await onSaveSettings({ ...settings, cardDensity: density });
     } finally {
       setSaving(false);
     }
@@ -69,6 +90,45 @@ export function SettingsPopover({
 
       <div className="ai-themer-section">
         <div className="section-caption">
+          <LayoutGrid
+            size={14}
+            strokeWidth={1.65}
+            style={{ verticalAlign: "text-bottom", marginRight: 6 }}
+          />
+          Card Size
+        </div>
+        <div className="density-row">
+          {DENSITY_OPTIONS.map((opt) => {
+            const active = settings.cardDensity === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                disabled={saving}
+                className={`theme-chip${active ? " is-selected" : ""}`}
+                onClick={() => void applyDensity(opt.id)}
+              >
+                <span className="theme-chip-name">{opt.label}</span>
+              </button>
+            );
+          })}
+        </div>
+        <button
+          type="button"
+          className="ui-btn"
+          onClick={() => {
+            onRepackDesk();
+            onClose();
+          }}
+        >
+          Arrange Loose Cards to Fit Screen
+        </button>
+      </div>
+
+      <div className="popover-divider" />
+
+      <div className="ai-themer-section">
+        <div className="section-caption">
           <Keyboard
             size={14}
             strokeWidth={1.65}
@@ -76,10 +136,6 @@ export function SettingsPopover({
           />
           Global Summon Hotkey
         </div>
-        <p className="section-help">
-          Bring Desktop by Teamremco to the front (or tuck it away) from any app.
-        </p>
-
         <div className="theme-grid">
           {HOTKEY_PRESETS.map((preset) => {
             const active = (settings.globalHotkey ?? "") === preset.value;
@@ -125,13 +181,16 @@ export function SettingsPopover({
       <div className="popover-divider" />
 
       <div className="ai-themer-section">
-        <div className="section-caption">Desk Folder</div>
+        <div className="section-caption">
+          Desk Folder · {itemCount} items
+          {cloudOnlyCount > 0 ? ` (${cloudOnlyCount} OneDrive online-only)` : ""}
+        </div>
         <div className="settings-path-box" title={rootPath}>
           {rootPath}
         </div>
         <p className="section-help">
           {mode === "tauri"
-            ? "Synced live with Windows Desktop. Layout metadata is stored safely in AppData."
+            ? "Synced live with your Desktop. Layout adapts across window sizes and ultrawide monitors."
             : "Running in browser preview mode with mock Desktop files."}
         </p>
       </div>

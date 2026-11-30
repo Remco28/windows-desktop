@@ -5,11 +5,12 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { Folder } from "lucide-react";
-import type { FileEntry } from "../backend/types";
+import { Cloud, FileText, Folder } from "lucide-react";
+import type { CardDimensions, FileEntry } from "../backend/types";
 
 export interface CardItemProps {
   entry: FileEntry;
+  dims: CardDimensions;
   x: number;
   y: number;
   zIndex: number;
@@ -18,6 +19,7 @@ export interface CardItemProps {
   dragging?: boolean;
   mergeReady?: boolean;
   detachReady?: boolean;
+  resolvedThumbnailUrl?: string | null;
   editingNote?: boolean;
   onCommitNote?: (nextContent: string) => void;
   onCancelEditNote?: () => void;
@@ -53,6 +55,7 @@ function renderSampleGraphic(kind?: "garden" | "ui") {
 
 export function CardItem({
   entry,
+  dims,
   x,
   y,
   zIndex,
@@ -61,6 +64,7 @@ export function CardItem({
   dragging = false,
   mergeReady = false,
   detachReady = false,
+  resolvedThumbnailUrl,
   editingNote = false,
   onCommitNote,
   onCancelEditNote,
@@ -83,6 +87,19 @@ export function CardItem({
     }
   }, [editingNote]);
 
+  const cardWidth =
+    entry.kind === "note"
+      ? dims.noteWidth
+      : entry.kind === "shortcut"
+        ? dims.shortcutWidth
+        : dims.width;
+  const cardHeight =
+    entry.kind === "note"
+      ? dims.noteHeight
+      : entry.kind === "shortcut"
+        ? dims.shortcutHeight
+        : dims.height;
+
   const classes = [
     "desk-card",
     entry.kind === "note" ? "is-note" : "",
@@ -95,11 +112,16 @@ export function CardItem({
     .filter(Boolean)
     .join(" ");
 
+  const thumbUrl = resolvedThumbnailUrl || entry.thumbnailUrl || null;
+
   return (
     <div
       className={classes}
       data-card-id={entry.id}
+      title={entry.fileName}
       style={{
+        width: cardWidth,
+        height: cardHeight,
         transform: `translate3d(${x}px, ${y}px, 0)`,
         zIndex: dragging ? 500 : zIndex,
       }}
@@ -115,6 +137,15 @@ export function CardItem({
     >
       {mergeReady && <div className="card-action-pill">Release to stack</div>}
       {detachReady && <div className="card-action-pill">Release to detach</div>}
+
+      {entry.isCloudOnly && (
+        <span
+          className="cloud-badge"
+          title="OneDrive online-only file (press Space to Peek or double-click to open)"
+        >
+          <Cloud size={11} strokeWidth={1.8} />
+        </span>
+      )}
 
       {entry.kind === "note" ? (
         <>
@@ -149,14 +180,26 @@ export function CardItem({
       ) : entry.kind === "shortcut" ? (
         <>
           <div className="shortcut-body">
-            <div className="shortcut-badge">
-              {entry.fileName.slice(0, 1).toUpperCase()}
-              <span className="shortcut-arrow">↗</span>
-            </div>
+            {thumbUrl && !concealed ? (
+              <div className="shortcut-icon-wrap">
+                <img
+                  src={thumbUrl}
+                  alt={entry.fileName}
+                  className="shortcut-icon-img"
+                  draggable={false}
+                />
+                <span className="shortcut-arrow">↗</span>
+              </div>
+            ) : (
+              <div className="shortcut-badge">
+                {entry.fileName.slice(0, 1).toUpperCase()}
+                <span className="shortcut-arrow">↗</span>
+              </div>
+            )}
           </div>
           <div className="card-footer">
-            <span className="card-name" title={entry.fileName}>
-              {entry.fileName}
+            <span className="card-name">
+              {entry.fileName.replace(/\.lnk$/i, "")}
             </span>
           </div>
         </>
@@ -172,32 +215,36 @@ export function CardItem({
                   <span>Folder</span>
                 </div>
                 <span className="folder-sub">
-                  {entry.itemCount ?? 0} items · Explorer
+                  {typeof entry.itemCount === "number"
+                    ? `${entry.itemCount} items`
+                    : "Explorer"}
                 </span>
               </div>
-            ) : entry.thumbnailUrl ? (
+            ) : thumbUrl ? (
               <img
-                src={entry.thumbnailUrl}
+                src={thumbUrl}
                 alt={entry.fileName}
                 className="card-thumb-img"
                 draggable={false}
               />
             ) : entry.thumbnailKind ? (
               renderSampleGraphic(entry.thumbnailKind)
-            ) : (
+            ) : entry.previewHeading || entry.previewText ? (
               <div className="doc-preview">
                 <div className="doc-heading">
                   {entry.previewHeading ?? entry.fileName}
                 </div>
                 <div className="doc-snippet">{entry.previewText}</div>
               </div>
+            ) : (
+              <div className="preview-concealed">
+                <FileText size={18} strokeWidth={1.5} />
+                <span>{entry.extension}</span>
+              </div>
             )}
           </div>
           <div className="card-footer">
-            <span className="card-name" title={entry.fileName}>
-              {entry.fileName}
-            </span>
-            <span className="card-ext">{entry.extension}</span>
+            <span className="card-name">{entry.fileName}</span>
           </div>
         </>
       )}

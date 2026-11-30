@@ -3,9 +3,9 @@ import type { DeskTheme } from "../theme/schema";
 import type { DeskBackend } from "./adapter";
 import type { AppSettings, DeskMetadata, DeskSnapshot, FileEntry } from "./types";
 
-const META_STORAGE_KEY = "teamremco.desktop.mock.meta.v1";
+const META_STORAGE_KEY = "teamremco.desktop.mock.meta.v2";
 const THEMES_STORAGE_KEY = "teamremco.desktop.mock.themes.v1";
-const SETTINGS_STORAGE_KEY = "teamremco.desktop.mock.settings.v1";
+const SETTINGS_STORAGE_KEY = "teamremco.desktop.mock.settings.v2";
 
 const NOW = Date.now();
 const HOUR = 3_600_000;
@@ -21,6 +21,7 @@ function buildInitialEntries(): FileEntry[] {
       extension: "DIR",
       sizeBytes: 0,
       modifiedAtMs: NOW - 3 * DAY,
+      isCloudOnly: false,
       itemCount: 18,
       fullText:
         "Real subfolder on Desktop (C:\\Users\\Frank\\Desktop\\Contractor Photos).\nDouble-clicking opens Windows File Explorer.",
@@ -33,6 +34,7 @@ function buildInitialEntries(): FileEntry[] {
       extension: "PDF",
       sizeBytes: 254_120,
       modifiedAtMs: NOW - 2 * DAY,
+      isCloudOnly: false,
       previewHeading: "Oak & Stone Remodeling",
       previewText: "Cabinets: $8,400\nQuartz counter: $3,250\nPlumbing rough-in: $1,150",
       fullText:
@@ -40,12 +42,13 @@ function buildInitialEntries(): FileEntry[] {
     },
     {
       id: "entry-plumber-note",
-      fileName: "plumber-note.md",
-      relativePath: "plumber-note.md",
+      fileName: "note-plumber.md",
+      relativePath: "note-plumber.md",
       kind: "note",
       extension: "MD",
       sizeBytes: 94,
       modifiedAtMs: NOW - 6 * HOUR,
+      isCloudOnly: false,
       previewText: "Call plumber Tue 2pm\n• Shutoff valve\n• Dishwasher line",
       fullText: "Call plumber Tue 2pm\n• Shutoff valve\n• Dishwasher line",
     },
@@ -57,6 +60,7 @@ function buildInitialEntries(): FileEntry[] {
       extension: "MD",
       sizeBytes: 1_024,
       modifiedAtMs: NOW - 5 * DAY,
+      isCloudOnly: false,
       previewHeading: "Tournament Bag",
       previewText: "✓ 2 epees + body cords\n✓ Mask & lame\n□ Extra glove",
       fullText:
@@ -70,6 +74,7 @@ function buildInitialEntries(): FileEntry[] {
       extension: "PDF",
       sizeBytes: 421_880,
       modifiedAtMs: NOW - 1 * DAY,
+      isCloudOnly: false,
       previewHeading: "Winter Youth Open",
       previewText: "Sat Dec 6 · Check-in 8:30 AM\nY12 Mixed Foil · Strips 4–7",
       fullText:
@@ -83,6 +88,7 @@ function buildInitialEntries(): FileEntry[] {
       extension: "PDF",
       sizeBytes: 122_400,
       modifiedAtMs: NOW - 9 * DAY,
+      isCloudOnly: true,
       previewHeading: "Greenway Nursery",
       previewText: "6x Boxwood shrubs\n3x Hydrangea\nMulch delivery: Fri",
       fullText:
@@ -96,28 +102,31 @@ function buildInitialEntries(): FileEntry[] {
       extension: "PNG",
       sizeBytes: 1_842_000,
       modifiedAtMs: NOW - 3 * DAY,
+      isCloudOnly: false,
       thumbnailKind: "garden",
       fullText: "Backyard_Plan.png — 1920×1080 patio and north fence planting layout.",
     },
     {
       id: "entry-screenshot",
-      fileName: "Screenshot_14-02.png",
-      relativePath: "Screenshot_14-02.png",
+      fileName: "Screenshot_2026_11_30.png",
+      relativePath: "Screenshot_2026_11_30.png",
       kind: "file",
       extension: "PNG",
       sizeBytes: 512_000,
       modifiedAtMs: NOW - 20 * 60_000,
+      isCloudOnly: false,
       thumbnailKind: "ui",
-      fullText: "Screenshot_14-02.png — Landed in the center of your Desk.",
+      fullText: "Screenshot_2026_11_30.png — Landed near the center of your Desk.",
     },
     {
       id: "entry-electric-bill",
-      fileName: "Electric_Bill_Nov.pdf",
-      relativePath: "Electric_Bill_Nov.pdf",
+      fileName: "Electric_Bill_November.pdf",
+      relativePath: "Electric_Bill_November.pdf",
       kind: "file",
       extension: "PDF",
       sizeBytes: 188_900,
       modifiedAtMs: NOW - 2 * HOUR,
+      isCloudOnly: false,
       previewHeading: "Monthly Statement",
       previewText: "Amount due: $118.40\nAuto-pay: Dec 12",
       fullText:
@@ -131,6 +140,7 @@ function buildInitialEntries(): FileEntry[] {
       extension: "LNK",
       sizeBytes: 2_144,
       modifiedAtMs: NOW - 30 * DAY,
+      isCloudOnly: false,
       fullText: "Spotify.lnk\nTarget: C:\\Users\\Frank\\AppData\\Roaming\\Spotify\\Spotify.exe",
     },
     {
@@ -141,6 +151,7 @@ function buildInitialEntries(): FileEntry[] {
       extension: "PDF",
       sizeBytes: 98_200,
       modifiedAtMs: NOW - 14 * DAY,
+      isCloudOnly: false,
       previewHeading: "Tax Prep — 1099",
       previewText: "Estimated Q4 payment\nCPA meeting notes",
       fullText: "2026 Tax Prep — Gather 1099s and charitable receipts before Feb 1.",
@@ -150,68 +161,68 @@ function buildInitialEntries(): FileEntry[] {
 
 function buildInitialMetadata(): DeskMetadata {
   return {
-    version: 1,
-    deskPath: "C:\\Users\\Frank\\Desktop",
+    version: 2,
+    deskPath: "C:\\Users\\Frank\\OneDrive\\Desktop",
     activeThemeId: DEFAULT_THEME_ID,
     showPreviews: true,
     cards: {
-      "entry-screenshot": { x: 430, y: 210, zIndex: 10 },
-      "entry-electric-bill": { x: 520, y: 244, zIndex: 11 },
-      "entry-spotify-lnk": { x: 48, y: 440, zIndex: 5 },
+      "entry-screenshot": { x: 0.44, y: 0.42, zIndex: 10 },
+      "entry-electric-bill": { x: 0.54, y: 0.47, zIndex: 11 },
+      "entry-spotify-lnk": { x: 0.04, y: 0.82, zIndex: 5 },
     },
     stacks: [
       {
         id: "stack-reno",
         label: "Apartment Renovation",
         color: "#C4633E",
-        x: 48,
-        y: 64,
+        x: 0.04,
+        y: 0.06,
         zIndex: 20,
         hidePreviews: false,
         snoozedUntilMs: null,
         subfolderBackedPath: null,
         members: [
           { cardId: "entry-contractor-photos", dx: 0, dy: 0, zIndex: 1, tabX: 40, tabY: 76 },
-          { cardId: "entry-kitchen-quote", dx: 26, dy: 34, zIndex: 2, tabX: 200, tabY: 76 },
-          { cardId: "entry-plumber-note", dx: 64, dy: 78, zIndex: 3, tabX: 360, tabY: 76 },
+          { cardId: "entry-kitchen-quote", dx: 22, dy: 28, zIndex: 2, tabX: 170, tabY: 76 },
+          { cardId: "entry-plumber-note", dx: 48, dy: 60, zIndex: 3, tabX: 300, tabY: 76 },
         ],
       },
       {
         id: "stack-fencing",
         label: "Kids' Fencing",
         color: "#3B6FD8",
-        x: 780,
-        y: 64,
+        x: 0.82,
+        y: 0.06,
         zIndex: 21,
         hidePreviews: false,
         snoozedUntilMs: null,
         subfolderBackedPath: null,
         members: [
           { cardId: "entry-gear-checklist", dx: 0, dy: 0, zIndex: 1, tabX: 40, tabY: 76 },
-          { cardId: "entry-regional-schedule", dx: 28, dy: 30, zIndex: 2, tabX: 200, tabY: 76 },
+          { cardId: "entry-regional-schedule", dx: 24, dy: 24, zIndex: 2, tabX: 170, tabY: 76 },
         ],
       },
       {
         id: "stack-landscaping",
         label: "Landscaping",
         color: "#3D8B68",
-        x: 768,
-        y: 356,
+        x: 0.80,
+        y: 0.64,
         zIndex: 22,
         hidePreviews: false,
         snoozedUntilMs: null,
         subfolderBackedPath: null,
         members: [
           { cardId: "entry-nursery-receipt", dx: 0, dy: 0, zIndex: 1, tabX: 40, tabY: 76 },
-          { cardId: "entry-backyard-plan", dx: 30, dy: 28, zIndex: 2, tabX: 200, tabY: 76 },
+          { cardId: "entry-backyard-plan", dx: 24, dy: 24, zIndex: 2, tabX: 170, tabY: 76 },
         ],
       },
       {
         id: "stack-taxes",
         label: "2026 Taxes",
         color: "#8E5EC2",
-        x: 420,
-        y: 220,
+        x: 0.48,
+        y: 0.45,
         zIndex: 15,
         hidePreviews: false,
         snoozedUntilMs: NOW + 7 * DAY,
@@ -229,17 +240,17 @@ export class MockDeskBackend implements DeskBackend {
   private entries: FileEntry[] = buildInitialEntries();
 
   async loadDefaultDesk(): Promise<DeskSnapshot> {
-    let metadata = buildInitialMetadata();
+    let metadata: DeskMetadata = buildInitialMetadata();
     try {
       const saved = window.localStorage.getItem(META_STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as DeskMetadata;
-        if (parsed && parsed.version === 1) {
+        if (parsed && parsed.version === 2) {
           metadata = parsed;
         }
       }
     } catch {
-      // Fall back to fresh mock metadata if localStorage is unavailable or corrupt.
+      // Fall back to fresh mock metadata.
     }
 
     return {
@@ -255,7 +266,7 @@ export class MockDeskBackend implements DeskBackend {
     try {
       window.localStorage.setItem(META_STORAGE_KEY, JSON.stringify(metadata));
     } catch {
-      // Ignore storage quota errors in mock dev mode.
+      // Ignore storage errors in mock mode.
     }
   }
 
@@ -274,7 +285,7 @@ export class MockDeskBackend implements DeskBackend {
     try {
       window.localStorage.setItem(THEMES_STORAGE_KEY, JSON.stringify(themes));
     } catch {
-      // Ignore storage quota errors in mock dev mode.
+      // Ignore storage errors in mock mode.
     }
   }
 
@@ -283,16 +294,21 @@ export class MockDeskBackend implements DeskBackend {
       const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
       if (raw) return JSON.parse(raw) as AppSettings;
     } catch {
-      // Ignore storage read errors in mock mode.
+      // Ignore read errors.
     }
-    return { globalHotkey: "Alt+Space", customDeskPath: null };
+    return {
+      globalHotkey: "Alt+Space",
+      customDeskPath: null,
+      cardDensity: "compact",
+      windowBounds: null,
+    };
   }
 
   async saveSettings(settings: AppSettings): Promise<void> {
     try {
       window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
     } catch {
-      // Ignore storage quota errors in mock mode.
+      // Ignore quota errors.
     }
   }
 
@@ -301,6 +317,10 @@ export class MockDeskBackend implements DeskBackend {
       return `Opened "${entry.fileName}" in Windows File Explorer`;
     }
     return `Opened "${entry.fileName}" in default Windows app`;
+  }
+
+  async readFileBase64(_entry: FileEntry): Promise<string | null> {
+    return null;
   }
 
   async createNote(_deskId: string, initialText = "New quick note…"): Promise<FileEntry> {
@@ -313,6 +333,7 @@ export class MockDeskBackend implements DeskBackend {
       extension: "MD",
       sizeBytes: initialText.length,
       modifiedAtMs: Date.now(),
+      isCloudOnly: false,
       previewText: initialText,
       fullText: initialText,
     };

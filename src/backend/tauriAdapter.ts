@@ -1,40 +1,21 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { DEFAULT_THEME_ID } from "../theme/presets";
 import type { DeskTheme } from "../theme/schema";
 import type { DeskBackend } from "./adapter";
-import type { AppSettings, DeskMetadata, DeskSnapshot, FileEntry } from "./types";
+import type {
+  AppSettings,
+  DeskMetadata,
+  DeskSnapshot,
+  FileEntry,
+  LegacyDeskMetadataV1,
+} from "./types";
 
 interface RustDeskSnapshotDto {
   deskId: string;
   rootPath: string;
   label: string;
   entries: FileEntry[];
-  metadata: DeskMetadata | null;
-}
-
-function createFreshMetadata(rootPath: string, entries: FileEntry[]): DeskMetadata {
-  const cards: DeskMetadata["cards"] = {};
-  // Place initial unorganized files in clean rows around the desk, leaving center clear.
-  const cols = 5;
-  entries.forEach((entry, idx) => {
-    const col = idx % cols;
-    const row = Math.floor(idx / cols);
-    cards[entry.id] = {
-      x: 40 + col * 168,
-      y: 48 + row * 184,
-      zIndex: idx + 1,
-    };
-  });
-
-  return {
-    version: 1,
-    deskPath: rootPath,
-    activeThemeId: DEFAULT_THEME_ID,
-    showPreviews: true,
-    cards,
-    stacks: [],
-  };
+  metadata: DeskMetadata | LegacyDeskMetadataV1 | null;
 }
 
 export class TauriDeskBackend implements DeskBackend {
@@ -42,17 +23,12 @@ export class TauriDeskBackend implements DeskBackend {
 
   async loadDefaultDesk(): Promise<DeskSnapshot> {
     const dto = await invoke<RustDeskSnapshotDto>("load_default_desk");
-    const metadata =
-      dto.metadata && dto.metadata.version === 1
-        ? dto.metadata
-        : createFreshMetadata(dto.rootPath, dto.entries);
-
     return {
       deskId: dto.deskId,
       rootPath: dto.rootPath,
       label: dto.label,
       entries: dto.entries,
-      metadata,
+      metadata: dto.metadata,
     };
   }
 
@@ -70,7 +46,13 @@ export class TauriDeskBackend implements DeskBackend {
   }
 
   async loadSettings(): Promise<AppSettings> {
-    return invoke<AppSettings>("load_settings");
+    const loaded = await invoke<AppSettings>("load_settings");
+    return {
+      globalHotkey: loaded.globalHotkey ?? null,
+      customDeskPath: loaded.customDeskPath ?? null,
+      cardDensity: loaded.cardDensity || "compact",
+      windowBounds: loaded.windowBounds ?? null,
+    };
   }
 
   async saveSettings(settings: AppSettings): Promise<void> {
@@ -81,6 +63,12 @@ export class TauriDeskBackend implements DeskBackend {
     return invoke<string>("open_entry", {
       relativePath: entry.relativePath,
       isFolder: entry.kind === "folder",
+    });
+  }
+
+  async readFileBase64(entry: FileEntry): Promise<string | null> {
+    return invoke<string>("read_file_base64", {
+      relativePath: entry.relativePath,
     });
   }
 

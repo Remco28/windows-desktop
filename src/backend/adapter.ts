@@ -12,6 +12,7 @@ export interface DeskBackend {
   loadSettings(): Promise<AppSettings>;
   saveSettings(settings: AppSettings): Promise<void>;
   openEntry(entry: FileEntry): Promise<string>;
+  readFileBase64(entry: FileEntry): Promise<string | null>;
   createNote(deskId: string, initialText?: string): Promise<FileEntry>;
   updateNote(entry: FileEntry, content: string): Promise<void>;
   moveStackToSubfolder(

@@ -1,9 +1,11 @@
 use crate::persistence;
 use crate::thumbnails;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::fs;
+use std::fs::{self, Metadata};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::channel;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -19,6 +21,7 @@ pub struct FileEntryDto {
     pub extension: String,
     pub size_bytes: u64,
     pub modified_at_ms: u64,
+    pub is_cloud_only: bool,
     pub preview_heading: Option<String>,
     pub preview_text: Option<String>,
     pub full_text: Option<String>,
@@ -31,6 +34,22 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "MD", "TXT", "JSON", "CSV", "LOG", "YAML", "YML", "TOML", "INI", "XML",
 ];
 const NOTE_PREFIX: &str = "note-";
+const MAX_READ_FILE_BYTES: u64 = 32 * 1024 * 1024;
+
+#[cfg(windows)]
+fn is_onedrive_cloud_only(meta: &Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_OFFLINE: u32 = 0x0000_1000;
+    const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x0004_0000;
+    const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+    let attrs = meta.file_attributes();
+    (attrs & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)) != 0
+}
+
+#[cfg(not(windows))]
+fn is_onedrive_cloud_only(_meta: &Metadata) -> bool {
+    false
+}
 
 pub fn entry_id_for_relative_path(relative_path: &str) -> String {
     let mut hasher = Sha256::new();
@@ -81,11 +100,17 @@ pub fn scan_desk_directory(root: &Path) -> Result<Vec<FileEntryDto>, String> {
         let Ok(meta) = entry.metadata() else { continue };
         let modified_at_ms = meta.modified().map(system_time_to_ms).unwrap_or(0);
         let id = entry_id_for_relative_path(&file_name);
+        let cloud_only = is_onedrive_cloud_only(&meta);
 
         if meta.is_dir() {
-            let item_count = fs::read_dir(&path)
-                .map(|rd| rd.filter_map(Result::ok).count())
-                .unwrap_or(0);
+            // Avoid triggering cloud hydration when counting children of a cloud-only folder.
+            let item_count = if cloud_only {
+                None
+            } else {
+                fs::read_dir(&path)
+                    .map(|rd| rd.filter_map(Result::ok).count())
+                    .ok()
+            };
             out.push(FileEntryDto {
                 id,
                 file_name: file_name.clone(),
@@ -94,11 +119,12 @@ pub fn scan_desk_directory(root: &Path) -> Result<Vec<FileEntryDto>, String> {
                 extension: "DIR".to_string(),
                 size_bytes: 0,
                 modified_at_ms,
+                is_cloud_only: cloud_only,
                 preview_heading: None,
                 preview_text: None,
                 full_text: None,
                 thumbnail_url: None,
-                item_count: Some(item_count),
+                item_count,
             });
             continue;
         }
@@ -120,7 +146,10 @@ pub fn scan_desk_directory(root: &Path) -> Result<Vec<FileEntryDto>, String> {
             "file"
         };
 
-        let (preview_heading, preview_text, full_text) = if is_note {
+        // Never read bytes of OneDrive cloud-only files during directory scan.
+        let (preview_heading, preview_text, full_text) = if cloud_only {
+            (None, None, None)
+        } else if is_note {
             let content = fs::read_to_string(&path).unwrap_or_default();
             (None, Some(content.clone()), Some(content))
         } else if TEXT_EXTENSIONS.contains(&ext_upper.as_str()) {
@@ -129,11 +158,19 @@ pub fn scan_desk_directory(root: &Path) -> Result<Vec<FileEntryDto>, String> {
             (None, None, None)
         };
 
-        let thumbnail_url = if is_note || is_shortcut {
+        // Enable real Windows icons on .lnk shortcuts too; for cloud-only files use cache-only thumbnails.
+        let thumbnail_url = if is_note {
             None
+        } else if is_shortcut {
+            thumbnails::shell_thumbnail_data_url(&path, modified_at_ms, cloud_only)
+        } else if cloud_only {
+            thumbnails::shell_thumbnail_data_url(&path, modified_at_ms, true)
+        } else if ext_upper == "PDF" {
+            // Frontend PDF.js renders crisp page-1 previews on demand; fall back to cached Shell thumb if present.
+            thumbnails::shell_thumbnail_data_url(&path, modified_at_ms, true)
         } else {
             thumbnails::image_data_url_if_small(&path, &ext_upper)
-                .or_else(|| thumbnails::shell_thumbnail_data_url(&path, modified_at_ms))
+                .or_else(|| thumbnails::shell_thumbnail_data_url(&path, modified_at_ms, false))
         };
 
         out.push(FileEntryDto {
@@ -144,6 +181,7 @@ pub fn scan_desk_directory(root: &Path) -> Result<Vec<FileEntryDto>, String> {
             extension: ext_upper,
             size_bytes: meta.len(),
             modified_at_ms,
+            is_cloud_only: cloud_only,
             preview_heading,
             preview_text,
             full_text,
@@ -154,6 +192,16 @@ pub fn scan_desk_directory(root: &Path) -> Result<Vec<FileEntryDto>, String> {
 
     out.sort_by(|a, b| a.file_name.to_lowercase().cmp(&b.file_name.to_lowercase()));
     Ok(out)
+}
+
+pub fn read_file_as_base64(root: &Path, relative_path: &str) -> Result<String, String> {
+    let path = safe_child_path(root, relative_path)?;
+    let meta = fs::metadata(&path).map_err(|e| format!("Could not inspect file: {e}"))?;
+    if meta.len() > MAX_READ_FILE_BYTES {
+        return Err("File is too large for inline preview (over 32 MB)".to_string());
+    }
+    let bytes = fs::read(&path).map_err(|e| format!("Could not read file: {e}"))?;
+    Ok(BASE64.encode(bytes))
 }
 
 pub fn create_note_file(root: &Path, initial_text: &str) -> Result<FileEntryDto, String> {
@@ -181,6 +229,7 @@ pub fn create_note_file(root: &Path, initial_text: &str) -> Result<FileEntryDto,
         extension: "MD".to_string(),
         size_bytes: initial_text.len() as u64,
         modified_at_ms,
+        is_cloud_only: false,
         preview_heading: None,
         preview_text: Some(initial_text.to_string()),
         full_text: Some(initial_text.to_string()),
@@ -256,8 +305,6 @@ pub fn move_files_to_subfolder(
     Ok(format!("Moved {moved_count} items into Desktop\\{folder_name}\\"))
 }
 
-/// Starts a background watcher on the Desk root directory and emits
-/// `desk-fs-changed` (debounced ~250ms) so new files land in the center automatically.
 pub fn spawn_desk_watcher(app: AppHandle, root: PathBuf) {
     let desk_id = persistence::desk_id_for_path(&root);
     std::thread::spawn(move || {
@@ -278,7 +325,6 @@ pub fn spawn_desk_watcher(app: AppHandle, root: PathBuf) {
             if rx.recv().is_err() {
                 break;
             }
-            // Drain burst events for 250ms before notifying frontend.
             while rx.recv_timeout(Duration::from_millis(250)).is_ok() {}
             let _ = app.emit("desk-fs-changed", &desk_id);
         }

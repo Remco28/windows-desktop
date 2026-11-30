@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
-import { ExternalLink, Folder, Pencil, X } from "lucide-react";
+import { Cloud, ExternalLink, Folder, Pencil, X } from "lucide-react";
 import type { FileEntry } from "../backend/types";
+import { renderPdfPeekPages } from "../preview/pdfPreview";
 
 interface PeekModalProps {
   entry: FileEntry | null;
+  loadFileBase64: (entry: FileEntry) => Promise<string | null>;
   onClose: () => void;
   onOpenExternal: (entry: FileEntry) => void;
   onSaveNote?: (entryId: string, nextContent: string) => void;
@@ -29,17 +31,53 @@ function formatAge(modifiedAtMs: number): string {
 
 export function PeekModal({
   entry,
+  loadFileBase64,
   onClose,
   onOpenExternal,
   onSaveNote,
 }: PeekModalProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
+  const [pdfPages, setPdfPages] = useState<string[] | null>(null);
+  const [pdfTotalPages, setPdfTotalPages] = useState<number>(0);
+  const [pdfLoading, setPdfLoading] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
 
   useEffect(() => {
     setEditing(false);
     setDraft(entry?.fullText ?? entry?.previewText ?? "");
-  }, [entry]);
+    setPdfPages(null);
+    setPdfTotalPages(0);
+    setPdfError(null);
+    setPdfLoading(false);
+
+    if (!entry || entry.extension.toUpperCase() !== "PDF") return;
+
+    let cancelled = false;
+    setPdfLoading(true);
+    loadFileBase64(entry)
+      .then(async (b64) => {
+        if (cancelled) return;
+        if (!b64) {
+          setPdfLoading(false);
+          return;
+        }
+        const rendered = await renderPdfPeekPages(b64, 16);
+        if (cancelled) return;
+        setPdfPages(rendered.pages);
+        setPdfTotalPages(rendered.totalPages);
+        setPdfLoading(false);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setPdfError(err instanceof Error ? err.message : "Could not render PDF preview");
+        setPdfLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [entry, loadFileBase64]);
 
   if (!entry) return null;
 
@@ -48,6 +86,8 @@ export function PeekModal({
     onSaveNote(entry.id, draft);
     setEditing(false);
   }
+
+  const isPdf = entry.extension.toUpperCase() === "PDF";
 
   return (
     <div
@@ -64,6 +104,12 @@ export function PeekModal({
           <div className="peek-title-wrap">
             <span className="peek-title">{entry.fileName}</span>
             <span className="peek-ext-badge">{entry.extension}</span>
+            {entry.isCloudOnly && (
+              <span className="peek-ext-badge" title="Stored online in OneDrive">
+                <Cloud size={12} strokeWidth={1.7} style={{ verticalAlign: "text-bottom" }} />{" "}
+                OneDrive
+              </span>
+            )}
           </div>
           <div className="peek-header-actions">
             {entry.kind === "note" && onSaveNote && !editing && (
@@ -136,6 +182,37 @@ export function PeekModal({
                 </button>
               </div>
             </div>
+          ) : isPdf && pdfLoading ? (
+            <div className="peek-folder-summary">
+              <div className="peek-folder-name">Rendering PDF preview…</div>
+              <div className="peek-folder-meta">{entry.fileName}</div>
+            </div>
+          ) : isPdf && pdfPages && pdfPages.length > 0 ? (
+            <div className="peek-pdf-pages">
+              {pdfPages.map((src, idx) => (
+                <div key={idx} className="peek-pdf-page">
+                  <img
+                    src={src}
+                    alt={`${entry.fileName} — Page ${idx + 1}`}
+                    className="peek-pdf-img"
+                  />
+                  <span className="peek-pdf-page-num">
+                    Page {idx + 1} of {pdfTotalPages}
+                  </span>
+                </div>
+              ))}
+              {pdfTotalPages > pdfPages.length && (
+                <div className="peek-folder-meta">
+                  Showing first {pdfPages.length} of {pdfTotalPages} pages — click
+                  Open to view the full PDF.
+                </div>
+              )}
+            </div>
+          ) : isPdf && pdfError ? (
+            <div className="peek-folder-summary">
+              <div className="peek-folder-name">Could not render PDF inline</div>
+              <div className="peek-folder-meta">{pdfError}</div>
+            </div>
           ) : entry.thumbnailUrl ? (
             <div className="peek-image-wrap">
               <img
@@ -149,7 +226,10 @@ export function PeekModal({
               <Folder size={40} strokeWidth={1.5} />
               <div className="peek-folder-name">{entry.fileName}</div>
               <div className="peek-folder-meta">
-                {entry.itemCount ?? 0} items · Real Desktop subfolder
+                {typeof entry.itemCount === "number"
+                  ? `${entry.itemCount} items · `
+                  : ""}
+                Real Desktop subfolder
               </div>
               <p className="peek-folder-note">
                 Double-click or use Open in Explorer to browse this folder in
@@ -166,7 +246,9 @@ export function PeekModal({
         <div className="peek-footer">
           <span>
             {entry.kind === "folder"
-              ? `${entry.itemCount ?? 0} items`
+              ? typeof entry.itemCount === "number"
+                ? `${entry.itemCount} items`
+                : "Folder"
               : formatBytes(entry.sizeBytes)}{" "}
             · Modified {formatAge(entry.modifiedAtMs)}
           </span>
