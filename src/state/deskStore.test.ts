@@ -1,19 +1,25 @@
 import { describe, expect, it } from "vitest";
 import type { DeskMetadata } from "../backend/types";
 import {
+  addCardToStackInTab,
   addLooseCardToStack,
   createHistory,
   detachStackMember,
   getZPositionBounds,
   groupLooseCardsIntoStack,
+  moveStackMemberInTab,
   nudgeStackMember,
   pushMetadata,
   redoHistory,
+  removeCardFromDesk,
   reorderDeskObjectZ,
   reorderStackMemberZ,
+  snoozeStack,
   tidyStack,
   undoHistory,
   ungroupStack,
+  wakeExpiredStacks,
+  wakeStack,
 } from "./deskStore";
 
 function sampleMeta(): DeskMetadata {
@@ -150,5 +156,48 @@ describe("deskStore spatial & z-order operations", () => {
 
     history = redoHistory(history);
     expect(history.present.stacks).toHaveLength(0);
+  });
+
+  it("snoozes a stack and wakes it toward the center of the desk", () => {
+    const meta = sampleMeta();
+    const snoozed = snoozeStack(meta, "st-1", 10_000);
+    expect(snoozed.stacks[0].snoozedUntilMs).toBe(10_000);
+
+    const stillAsleep = wakeExpiredStacks(snoozed, 5_000, 420, 240);
+    expect(stillAsleep.wokenLabels).toEqual([]);
+    expect(stillAsleep.metadata.stacks[0].snoozedUntilMs).toBe(10_000);
+
+    const woken = wakeExpiredStacks(snoozed, 10_001, 420, 240);
+    expect(woken.wokenLabels).toEqual(["Reno"]);
+    expect(woken.metadata.stacks[0].snoozedUntilMs).toBeNull();
+    expect(woken.metadata.stacks[0].x).toBe(420);
+    expect(woken.metadata.stacks[0].y).toBe(240);
+
+    const manualWake = wakeStack(snoozed, "st-1", 390, 210);
+    expect(manualWake.stacks[0].snoozedUntilMs).toBeNull();
+    expect(manualWake.stacks[0].x).toBe(390);
+  });
+
+  it("maintains independent tab coordinates and adds new notes inside active stack tabs", () => {
+    const meta = sampleMeta();
+    const moved = moveStackMemberInTab(meta, "st-1", "m1", 250, 140);
+    expect(moved.stacks[0].members[0]).toMatchObject({ dx: 0, dy: 0, tabX: 250, tabY: 140 });
+
+    const added = addCardToStackInTab(moved, "st-1", "new-note", 420, 120);
+    expect(added.stacks[0].members).toHaveLength(4);
+    expect(added.stacks[0].members[3]).toMatchObject({ cardId: "new-note", tabX: 420, tabY: 120 });
+  });
+
+  it("removes a trashed card cleanly and dissolves 1-card stacks", () => {
+    const meta = sampleMeta();
+    const afterLoose = removeCardFromDesk(meta, "a");
+    expect(afterLoose.cards.a).toBeUndefined();
+
+    const afterM1 = removeCardFromDesk(afterLoose, "m1");
+    expect(afterM1.stacks[0].members).toHaveLength(2);
+
+    const afterM2 = removeCardFromDesk(afterM1, "m2");
+    expect(afterM2.stacks).toHaveLength(0);
+    expect(afterM2.cards.m3).toBeDefined();
   });
 });

@@ -1,4 +1,10 @@
-import type { PointerEvent as ReactPointerEvent, MouseEvent as ReactMouseEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { Folder } from "lucide-react";
 import type { FileEntry } from "../backend/types";
 
@@ -12,6 +18,9 @@ export interface CardItemProps {
   dragging?: boolean;
   mergeReady?: boolean;
   detachReady?: boolean;
+  editingNote?: boolean;
+  onCommitNote?: (nextContent: string) => void;
+  onCancelEditNote?: () => void;
   onPointerDown?: (e: ReactPointerEvent<HTMLDivElement>) => void;
   onDoubleClick?: (e: ReactMouseEvent<HTMLDivElement>) => void;
   onContextMenu?: (e: ReactMouseEvent<HTMLDivElement>) => void;
@@ -52,10 +61,28 @@ export function CardItem({
   dragging = false,
   mergeReady = false,
   detachReady = false,
+  editingNote = false,
+  onCommitNote,
+  onCancelEditNote,
   onPointerDown,
   onDoubleClick,
   onContextMenu,
 }: CardItemProps) {
+  const [noteDraft, setNoteDraft] = useState(entry.previewText ?? "");
+  const noteInputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    setNoteDraft(entry.previewText ?? "");
+  }, [entry.previewText, editingNote]);
+
+  useEffect(() => {
+    if (editingNote && noteInputRef.current) {
+      noteInputRef.current.focus();
+      const len = noteInputRef.current.value.length;
+      noteInputRef.current.setSelectionRange(len, len);
+    }
+  }, [editingNote]);
+
   const classes = [
     "desk-card",
     entry.kind === "note" ? "is-note" : "",
@@ -76,7 +103,13 @@ export function CardItem({
         transform: `translate3d(${x}px, ${y}px, 0)`,
         zIndex: dragging ? 500 : zIndex,
       }}
-      onPointerDown={onPointerDown}
+      onPointerDown={(e) => {
+        if (editingNote) {
+          e.stopPropagation();
+          return;
+        }
+        onPointerDown?.(e);
+      }}
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
     >
@@ -89,9 +122,29 @@ export function CardItem({
             <span>Note</span>
             <span>.{entry.extension.toLowerCase()}</span>
           </div>
-          <div className="note-content">
-            {concealed ? "Note hidden" : entry.previewText}
-          </div>
+          {editingNote ? (
+            <textarea
+              ref={noteInputRef}
+              className="note-inline-editor"
+              value={noteDraft}
+              onChange={(e) => setNoteDraft(e.target.value)}
+              onBlur={() => onCommitNote?.(noteDraft)}
+              onKeyDown={(e) => {
+                if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                  e.preventDefault();
+                  onCommitNote?.(noteDraft);
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onCancelEditNote?.();
+                }
+              }}
+            />
+          ) : (
+            <div className="note-content">
+              {concealed ? "Note hidden" : entry.previewText}
+            </div>
+          )}
         </>
       ) : entry.kind === "shortcut" ? (
         <>
@@ -122,6 +175,13 @@ export function CardItem({
                   {entry.itemCount ?? 0} items · Explorer
                 </span>
               </div>
+            ) : entry.thumbnailUrl ? (
+              <img
+                src={entry.thumbnailUrl}
+                alt={entry.fileName}
+                className="card-thumb-img"
+                draggable={false}
+              />
             ) : entry.thumbnailKind ? (
               renderSampleGraphic(entry.thumbnailKind)
             ) : (

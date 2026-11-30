@@ -5,7 +5,15 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { Eye, EyeOff, Layers, Sparkles, Unlink } from "lucide-react";
+import {
+  AlarmClock,
+  AppWindow,
+  Eye,
+  EyeOff,
+  Layers,
+  Sparkles,
+  Unlink,
+} from "lucide-react";
 import type { FileEntry, StackData, StackMemberLayout } from "../backend/types";
 import { CardItem } from "./CardItem";
 
@@ -19,15 +27,20 @@ export interface StackGroupProps {
   dropTarget: boolean;
   nudgingCardId: string | null;
   detachReadyCardId: string | null;
+  editingNoteCardId: string | null;
   stackPalette: string[];
   editingLabel: boolean;
   onStartEditLabel: () => void;
   onCommitLabel: (nextLabel: string) => void;
   onCancelEditLabel: () => void;
   onSelectColor: (color: string) => void;
+  onOpenTab: () => void;
+  onSnooze: () => void;
   onTidy: () => void;
   onTogglePreviews: () => void;
   onUngroup: () => void;
+  onCommitNote: (cardId: string, content: string) => void;
+  onCancelEditNote: () => void;
   onStackDragStart: (e: ReactPointerEvent<HTMLElement>) => void;
   onMemberPointerDown: (
     e: ReactPointerEvent<HTMLDivElement>,
@@ -54,15 +67,20 @@ export function StackGroup({
   dropTarget,
   nudgingCardId,
   detachReadyCardId,
+  editingNoteCardId,
   stackPalette,
   editingLabel,
   onStartEditLabel,
   onCommitLabel,
   onCancelEditLabel,
   onSelectColor,
+  onOpenTab,
+  onSnooze,
   onTidy,
   onTogglePreviews,
   onUngroup,
+  onCommitNote,
+  onCancelEditNote,
   onStackDragStart,
   onMemberPointerDown,
   onMemberDoubleClick,
@@ -83,7 +101,6 @@ export function StackGroup({
     }
   }, [editingLabel]);
 
-  // Compute bounding footprint so hit-testing drops onto this stack is accurate.
   const maxDx = stack.members.reduce((m, it) => Math.max(m, it.dx), 0);
   const maxDy = stack.members.reduce((m, it) => Math.max(m, it.dy), 0);
   const footprintW = 140 + Math.max(0, maxDx);
@@ -113,16 +130,31 @@ export function StackGroup({
           onStackDragStart(e);
         }
       }}
+      onDoubleClick={(e) => {
+        if (!focused) {
+          e.stopPropagation();
+          onOpenTab();
+        }
+      }}
       onContextMenu={onStackContextMenu}
     >
       {dropTarget && <div className="stack-drop-pill">Drop to add to stack</div>}
 
-      {/* Focus toolbar (Option A): appears directly above the focused stack */}
       {focused && (
         <div
           className="stack-focus-bar"
           onPointerDown={(e) => e.stopPropagation()}
         >
+          <button
+            type="button"
+            className="stack-mini-btn is-primary"
+            title="Open stack in its own tab"
+            onClick={onOpenTab}
+          >
+            <AppWindow size={14} strokeWidth={1.65} />
+            Open Tab
+          </button>
+          <span className="toolbar-sep" />
           <div className="stack-color-dots" role="group" aria-label="Stack tab color">
             {stackPalette.slice(0, 6).map((swatch) => (
               <button
@@ -149,6 +181,15 @@ export function StackGroup({
           <button
             type="button"
             className="stack-mini-btn"
+            title="Snooze this stack…"
+            onClick={onSnooze}
+          >
+            <AlarmClock size={14} strokeWidth={1.65} />
+            Snooze…
+          </button>
+          <button
+            type="button"
+            className="stack-mini-btn"
             title={stack.hidePreviews ? "Show previews in stack" : "Hide previews in stack"}
             onClick={onTogglePreviews}
           >
@@ -171,7 +212,6 @@ export function StackGroup({
         </div>
       )}
 
-      {/* Label bar (always drags whole stack; double-click to rename) */}
       <div
         className="stack-label-bar"
         onPointerDown={(e) => {
@@ -185,7 +225,7 @@ export function StackGroup({
           e.stopPropagation();
           onStartEditLabel();
         }}
-        title="Drag to move stack · Double-click to rename"
+        title="Drag to move stack · Double-click label to rename"
       >
         <span
           className="stack-color-edge"
@@ -218,7 +258,6 @@ export function StackGroup({
         </span>
       </div>
 
-      {/* Offset member cards */}
       {stack.members.map((member) => {
         const entry = entryMap.get(member.cardId);
         if (!entry) return null;
@@ -233,6 +272,9 @@ export function StackGroup({
             selected={focused && selectedCardId === member.cardId}
             dragging={nudgingCardId === member.cardId}
             detachReady={detachReadyCardId === member.cardId}
+            editingNote={editingNoteCardId === member.cardId}
+            onCommitNote={(content) => onCommitNote(member.cardId, content)}
+            onCancelEditNote={onCancelEditNote}
             onPointerDown={(e) => onMemberPointerDown(e, member)}
             onDoubleClick={(e) => onMemberDoubleClick(e, entry)}
             onContextMenu={(e) => onMemberContextMenu(e, entry)}

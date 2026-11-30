@@ -441,6 +441,170 @@ export function toggleLooseCardPreview(
   };
 }
 
+export function moveStackMemberInTab(
+  meta: DeskMetadata,
+  stackId: string,
+  cardId: string,
+  tabX: number,
+  tabY: number
+): DeskMetadata {
+  return {
+    ...meta,
+    stacks: meta.stacks.map((s) => {
+      if (s.id !== stackId) return s;
+      return {
+        ...s,
+        members: s.members.map((m) =>
+          m.cardId === cardId
+            ? { ...m, tabX: Math.round(tabX), tabY: Math.round(tabY) }
+            : m
+        ),
+      };
+    }),
+  };
+}
+
+export function addCardToStackInTab(
+  meta: DeskMetadata,
+  stackId: string,
+  cardId: string,
+  tabX: number,
+  tabY: number
+): DeskMetadata {
+  const stack = meta.stacks.find((s) => s.id === stackId);
+  if (!stack) return meta;
+  const maxMemberZ = stack.members.reduce((m, item) => Math.max(m, item.zIndex), 0);
+  const idx = stack.members.length;
+  const nextCards = { ...meta.cards };
+  delete nextCards[cardId];
+
+  return {
+    ...meta,
+    cards: nextCards,
+    stacks: meta.stacks.map((s) =>
+      s.id === stackId
+        ? {
+            ...s,
+            members: [
+              ...s.members,
+              {
+                cardId,
+                dx: clamp(idx * 24, 0, 96),
+                dy: clamp(idx * 24, 0, 96),
+                zIndex: maxMemberZ + 1,
+                tabX: Math.round(tabX),
+                tabY: Math.round(tabY),
+              },
+            ],
+          }
+        : s
+    ),
+  };
+}
+
+export function snoozeStack(
+  meta: DeskMetadata,
+  stackId: string,
+  untilMs: number
+): DeskMetadata {
+  return {
+    ...meta,
+    stacks: meta.stacks.map((s) =>
+      s.id === stackId ? { ...s, snoozedUntilMs: untilMs } : s
+    ),
+  };
+}
+
+export function wakeStack(
+  meta: DeskMetadata,
+  stackId: string,
+  centerX: number,
+  centerY: number
+): DeskMetadata {
+  const stack = meta.stacks.find((s) => s.id === stackId);
+  if (!stack) return meta;
+  const maxZ = getMaxDeskZ(meta);
+  return {
+    ...meta,
+    stacks: meta.stacks.map((s) =>
+      s.id === stackId
+        ? {
+            ...s,
+            snoozedUntilMs: null,
+            x: Math.round(centerX),
+            y: Math.round(centerY),
+            zIndex: maxZ + 1,
+          }
+        : s
+    ),
+  };
+}
+
+export function wakeExpiredStacks(
+  meta: DeskMetadata,
+  nowMs: number,
+  centerX: number,
+  centerY: number
+): { metadata: DeskMetadata; wokenLabels: string[] } {
+  const expired = meta.stacks.filter(
+    (s) => s.snoozedUntilMs !== null && s.snoozedUntilMs <= nowMs
+  );
+  if (expired.length === 0) {
+    return { metadata: meta, wokenLabels: [] };
+  }
+
+  let next = meta;
+  const wokenLabels: string[] = [];
+  expired.forEach((st, idx) => {
+    const offset = idx * 28;
+    next = wakeStack(next, st.id, centerX + offset, centerY + offset);
+    wokenLabels.push(st.label);
+  });
+
+  return { metadata: next, wokenLabels };
+}
+
+export function removeCardFromDesk(
+  meta: DeskMetadata,
+  cardId: string
+): DeskMetadata {
+  if (meta.cards[cardId]) {
+    const nextCards = { ...meta.cards };
+    delete nextCards[cardId];
+    return { ...meta, cards: nextCards };
+  }
+
+  const found = findCardStack(meta, cardId);
+  if (!found) return meta;
+  const { stack } = found;
+  const remaining = stack.members.filter((m) => m.cardId !== cardId);
+  const nextCards = { ...meta.cards };
+  const maxZ = getMaxDeskZ(meta);
+
+  if (remaining.length <= 1) {
+    if (remaining.length === 1) {
+      const last = remaining[0];
+      nextCards[last.cardId] = {
+        x: Math.round(stack.x + last.dx),
+        y: Math.round(stack.y + last.dy),
+        zIndex: maxZ + 1,
+      };
+    }
+    return {
+      ...meta,
+      cards: nextCards,
+      stacks: meta.stacks.filter((s) => s.id !== stack.id),
+    };
+  }
+
+  return {
+    ...meta,
+    stacks: meta.stacks.map((s) =>
+      s.id === stack.id ? { ...s, members: remaining } : s
+    ),
+  };
+}
+
 function reorderListByDirection<T>(
   list: T[],
   index: number,
