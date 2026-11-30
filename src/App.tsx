@@ -76,7 +76,11 @@ import {
   type ZDirection,
 } from "./state/deskStore";
 import { DEFAULT_THEME_ID, STARTER_THEMES } from "./theme/presets";
-import { applyThemeToDocument, type DeskTheme } from "./theme/schema";
+import {
+  DEFAULT_STACK_PALETTE,
+  applyThemeToDocument,
+  type DeskTheme,
+} from "./theme/schema";
 import "./App.css";
 
 interface LassoRect {
@@ -353,7 +357,7 @@ export function App() {
     const color =
       activeTheme.stackPalette[
         (metadata?.stacks.length ?? 0) % activeTheme.stackPalette.length
-      ] ?? "#3B6FD8";
+      ] ?? DEFAULT_STACK_PALETTE[1];
 
     commitMetadata((prev) => {
       const res = groupLooseCardsIntoStack(prev, ids, {
@@ -791,7 +795,7 @@ export function App() {
           const color =
             activeTheme.stackPalette[
               startMeta.stacks.length % activeTheme.stackPalette.length
-            ] ?? "#C4633E";
+            ] ?? DEFAULT_STACK_PALETTE[0];
           const withDraggedPos = moveLooseCard(
             startMeta,
             entry.id,
