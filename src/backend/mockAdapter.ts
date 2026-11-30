@@ -1,0 +1,325 @@
+import { DEFAULT_THEME_ID } from "../theme/presets";
+import type { DeskTheme } from "../theme/schema";
+import type { DeskBackend } from "./adapter";
+import type { DeskMetadata, DeskSnapshot, FileEntry } from "./types";
+
+const META_STORAGE_KEY = "teamremco.desktop.mock.meta.v1";
+const THEMES_STORAGE_KEY = "teamremco.desktop.mock.themes.v1";
+
+const NOW = Date.now();
+const HOUR = 3_600_000;
+const DAY = 86_400_000;
+
+function buildInitialEntries(): FileEntry[] {
+  return [
+    {
+      id: "entry-contractor-photos",
+      fileName: "Contractor Photos",
+      relativePath: "Contractor Photos",
+      kind: "folder",
+      extension: "DIR",
+      sizeBytes: 0,
+      modifiedAtMs: NOW - 3 * DAY,
+      itemCount: 18,
+      fullText:
+        "Real subfolder on Desktop (C:\\Users\\Frank\\Desktop\\Contractor Photos).\nDouble-clicking opens Windows File Explorer.",
+    },
+    {
+      id: "entry-kitchen-quote",
+      fileName: "Kitchen_Quote_v2.pdf",
+      relativePath: "Kitchen_Quote_v2.pdf",
+      kind: "file",
+      extension: "PDF",
+      sizeBytes: 254_120,
+      modifiedAtMs: NOW - 2 * DAY,
+      previewHeading: "Oak & Stone Remodeling",
+      previewText: "Cabinets: $8,400\nQuartz counter: $3,250\nPlumbing rough-in: $1,150",
+      fullText:
+        "OAK & STONE REMODELING — ESTIMATE #408\n\n1. Custom shaker cabinets: $8,400\n2. Honed quartz countertop: $3,250\n3. Plumbing rough-in: $1,150\n\nTotal Estimate: $12,800",
+    },
+    {
+      id: "entry-plumber-note",
+      fileName: "plumber-note.md",
+      relativePath: "plumber-note.md",
+      kind: "note",
+      extension: "MD",
+      sizeBytes: 94,
+      modifiedAtMs: NOW - 6 * HOUR,
+      previewText: "Call plumber Tue 2pm\n• Shutoff valve\n• Dishwasher line",
+      fullText: "Call plumber Tue 2pm\n• Shutoff valve\n• Dishwasher line",
+    },
+    {
+      id: "entry-gear-checklist",
+      fileName: "Gear_Checklist.md",
+      relativePath: "Gear_Checklist.md",
+      kind: "file",
+      extension: "MD",
+      sizeBytes: 1_024,
+      modifiedAtMs: NOW - 5 * DAY,
+      previewHeading: "Tournament Bag",
+      previewText: "✓ 2 epees + body cords\n✓ Mask & lame\n□ Extra glove",
+      fullText:
+        "# Tournament Bag Checklist\n\n- [x] 2 epees (tested weight)\n- [x] 2 body cords\n- [x] Mask & knickers\n- [ ] Pack spare left glove",
+    },
+    {
+      id: "entry-regional-schedule",
+      fileName: "Regional_Schedule.pdf",
+      relativePath: "Regional_Schedule.pdf",
+      kind: "file",
+      extension: "PDF",
+      sizeBytes: 421_880,
+      modifiedAtMs: NOW - 1 * DAY,
+      previewHeading: "Winter Youth Open",
+      previewText: "Sat Dec 6 · Check-in 8:30 AM\nY12 Mixed Foil · Strips 4–7",
+      fullText:
+        "WINTER YOUTH OPEN — SCHEDULE\n\nVenue: Metro Athletic Center\nDate: Saturday, Dec 6\nCheck-in closes: 8:30 AM\nEvent: Y12 Mixed Foil (Strips 4–7)",
+    },
+    {
+      id: "entry-nursery-receipt",
+      fileName: "Nursery_Receipt.pdf",
+      relativePath: "Nursery_Receipt.pdf",
+      kind: "file",
+      extension: "PDF",
+      sizeBytes: 122_400,
+      modifiedAtMs: NOW - 9 * DAY,
+      previewHeading: "Greenway Nursery",
+      previewText: "6x Boxwood shrubs\n3x Hydrangea\nMulch delivery: Fri",
+      fullText:
+        "GREENWAY NURSERY — RECEIPT #9182\n\n6x Winter Gem Boxwood — $210\n3x Limelight Hydrangea — $165\nHardwood mulch (3 yards) — $180",
+    },
+    {
+      id: "entry-backyard-plan",
+      fileName: "Backyard_Plan.png",
+      relativePath: "Backyard_Plan.png",
+      kind: "file",
+      extension: "PNG",
+      sizeBytes: 1_842_000,
+      modifiedAtMs: NOW - 3 * DAY,
+      thumbnailKind: "garden",
+      fullText: "Backyard_Plan.png — 1920×1080 patio and north fence planting layout.",
+    },
+    {
+      id: "entry-screenshot",
+      fileName: "Screenshot_14-02.png",
+      relativePath: "Screenshot_14-02.png",
+      kind: "file",
+      extension: "PNG",
+      sizeBytes: 512_000,
+      modifiedAtMs: NOW - 20 * 60_000,
+      thumbnailKind: "ui",
+      fullText: "Screenshot_14-02.png — Landed in the center of your Desk.",
+    },
+    {
+      id: "entry-electric-bill",
+      fileName: "Electric_Bill_Nov.pdf",
+      relativePath: "Electric_Bill_Nov.pdf",
+      kind: "file",
+      extension: "PDF",
+      sizeBytes: 188_900,
+      modifiedAtMs: NOW - 2 * HOUR,
+      previewHeading: "Monthly Statement",
+      previewText: "Amount due: $118.40\nAuto-pay: Dec 12",
+      fullText:
+        "CITY POWER & LIGHT — NOVEMBER STATEMENT\n\nUsage: 742 kWh\nAmount Due: $118.40\nScheduled Auto-Pay: December 12",
+    },
+    {
+      id: "entry-spotify-lnk",
+      fileName: "Spotify.lnk",
+      relativePath: "Spotify.lnk",
+      kind: "shortcut",
+      extension: "LNK",
+      sizeBytes: 2_144,
+      modifiedAtMs: NOW - 30 * DAY,
+      fullText: "Spotify.lnk\nTarget: C:\\Users\\Frank\\AppData\\Roaming\\Spotify\\Spotify.exe",
+    },
+    {
+      id: "entry-tax-1099",
+      fileName: "1099_Draft.pdf",
+      relativePath: "1099_Draft.pdf",
+      kind: "file",
+      extension: "PDF",
+      sizeBytes: 98_200,
+      modifiedAtMs: NOW - 14 * DAY,
+      previewHeading: "Tax Prep — 1099",
+      previewText: "Estimated Q4 payment\nCPA meeting notes",
+      fullText: "2026 Tax Prep — Gather 1099s and charitable receipts before Feb 1.",
+    },
+  ];
+}
+
+function buildInitialMetadata(): DeskMetadata {
+  return {
+    version: 1,
+    deskPath: "C:\\Users\\Frank\\Desktop",
+    activeThemeId: DEFAULT_THEME_ID,
+    showPreviews: true,
+    cards: {
+      "entry-screenshot": { x: 430, y: 210, zIndex: 10 },
+      "entry-electric-bill": { x: 520, y: 244, zIndex: 11 },
+      "entry-spotify-lnk": { x: 48, y: 440, zIndex: 5 },
+    },
+    stacks: [
+      {
+        id: "stack-reno",
+        label: "Apartment Renovation",
+        color: "#C4633E",
+        x: 48,
+        y: 64,
+        zIndex: 20,
+        hidePreviews: false,
+        snoozedUntilMs: null,
+        subfolderBackedPath: null,
+        members: [
+          { cardId: "entry-contractor-photos", dx: 0, dy: 0, zIndex: 1, tabX: 40, tabY: 76 },
+          { cardId: "entry-kitchen-quote", dx: 26, dy: 34, zIndex: 2, tabX: 200, tabY: 76 },
+          { cardId: "entry-plumber-note", dx: 64, dy: 78, zIndex: 3, tabX: 360, tabY: 76 },
+        ],
+      },
+      {
+        id: "stack-fencing",
+        label: "Kids' Fencing",
+        color: "#3B6FD8",
+        x: 780,
+        y: 64,
+        zIndex: 21,
+        hidePreviews: false,
+        snoozedUntilMs: null,
+        subfolderBackedPath: null,
+        members: [
+          { cardId: "entry-gear-checklist", dx: 0, dy: 0, zIndex: 1, tabX: 40, tabY: 76 },
+          { cardId: "entry-regional-schedule", dx: 28, dy: 30, zIndex: 2, tabX: 200, tabY: 76 },
+        ],
+      },
+      {
+        id: "stack-landscaping",
+        label: "Landscaping",
+        color: "#3D8B68",
+        x: 768,
+        y: 356,
+        zIndex: 22,
+        hidePreviews: false,
+        snoozedUntilMs: null,
+        subfolderBackedPath: null,
+        members: [
+          { cardId: "entry-nursery-receipt", dx: 0, dy: 0, zIndex: 1, tabX: 40, tabY: 76 },
+          { cardId: "entry-backyard-plan", dx: 30, dy: 28, zIndex: 2, tabX: 200, tabY: 76 },
+        ],
+      },
+      {
+        id: "stack-taxes",
+        label: "2026 Taxes",
+        color: "#8E5EC2",
+        x: 420,
+        y: 220,
+        zIndex: 15,
+        hidePreviews: false,
+        snoozedUntilMs: NOW + 7 * DAY,
+        subfolderBackedPath: null,
+        members: [
+          { cardId: "entry-tax-1099", dx: 0, dy: 0, zIndex: 1, tabX: 40, tabY: 76 },
+        ],
+      },
+    ],
+  };
+}
+
+export class MockDeskBackend implements DeskBackend {
+  readonly mode = "mock" as const;
+  private entries: FileEntry[] = buildInitialEntries();
+
+  async loadDefaultDesk(): Promise<DeskSnapshot> {
+    let metadata = buildInitialMetadata();
+    try {
+      const saved = window.localStorage.getItem(META_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as DeskMetadata;
+        if (parsed && parsed.version === 1) {
+          metadata = parsed;
+        }
+      }
+    } catch {
+      // Fall back to fresh mock metadata if localStorage is unavailable or corrupt.
+    }
+
+    return {
+      deskId: "desktop",
+      rootPath: metadata.deskPath,
+      label: "Desk",
+      entries: [...this.entries],
+      metadata,
+    };
+  }
+
+  async saveDeskMetadata(_deskId: string, metadata: DeskMetadata): Promise<void> {
+    try {
+      window.localStorage.setItem(META_STORAGE_KEY, JSON.stringify(metadata));
+    } catch {
+      // Ignore storage quota errors in mock dev mode.
+    }
+  }
+
+  async loadCustomThemes(): Promise<DeskTheme[]> {
+    try {
+      const raw = window.localStorage.getItem(THEMES_STORAGE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as DeskTheme[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async saveCustomThemes(themes: DeskTheme[]): Promise<void> {
+    try {
+      window.localStorage.setItem(THEMES_STORAGE_KEY, JSON.stringify(themes));
+    } catch {
+      // Ignore storage quota errors in mock dev mode.
+    }
+  }
+
+  async openEntry(entry: FileEntry): Promise<string> {
+    if (entry.kind === "folder") {
+      return `Opened "${entry.fileName}" in Windows File Explorer`;
+    }
+    return `Opened "${entry.fileName}" in default Windows app`;
+  }
+
+  async createNote(_deskId: string, initialText = "New quick note…"): Promise<FileEntry> {
+    const stamp = Date.now().toString(36);
+    const note: FileEntry = {
+      id: `entry-note-${stamp}`,
+      fileName: `note-${stamp}.md`,
+      relativePath: `note-${stamp}.md`,
+      kind: "note",
+      extension: "MD",
+      sizeBytes: initialText.length,
+      modifiedAtMs: Date.now(),
+      previewText: initialText,
+      fullText: initialText,
+    };
+    this.entries.push(note);
+    return note;
+  }
+
+  async updateNote(entryId: string, content: string): Promise<void> {
+    const entry = this.entries.find((e) => e.id === entryId);
+    if (entry) {
+      entry.previewText = content;
+      entry.fullText = content;
+      entry.sizeBytes = content.length;
+      entry.modifiedAtMs = Date.now();
+    }
+  }
+
+  async moveStackToSubfolder(
+    _deskId: string,
+    stackName: string,
+    fileNames: string[]
+  ): Promise<string> {
+    return `Moved ${fileNames.length} items into Desktop\\${stackName}\\`;
+  }
+
+  async trashEntry(entryId: string): Promise<void> {
+    this.entries = this.entries.filter((e) => e.id !== entryId);
+  }
+}
