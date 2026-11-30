@@ -133,7 +133,7 @@ pub fn scan_desk_directory(root: &Path) -> Result<Vec<FileEntryDto>, String> {
             None
         } else {
             thumbnails::image_data_url_if_small(&path, &ext_upper)
-                .or_else(|| thumbnails::shell_thumbnail_data_url(&path, modified_ms))
+                .or_else(|| thumbnails::shell_thumbnail_data_url(&path, modified_at_ms))
         };
 
         out.push(FileEntryDto {
