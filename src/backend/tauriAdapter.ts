@@ -1,71 +1,119 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { DEFAULT_THEME_ID } from "../theme/presets";
 import type { DeskTheme } from "../theme/schema";
 import type { DeskBackend } from "./adapter";
-import { MockDeskBackend } from "./mockAdapter";
-import type { DeskMetadata, DeskSnapshot, FileEntry } from "./types";
+import type { AppSettings, DeskMetadata, DeskSnapshot, FileEntry } from "./types";
 
-interface RustDeskInfo {
+interface RustDeskSnapshotDto {
   deskId: string;
   rootPath: string;
   label: string;
+  entries: FileEntry[];
+  metadata: DeskMetadata | null;
 }
 
-/**
- * Tauri IPC adapter. Milestone 4 replaces the remaining filesystem/shell
- * methods with full Win32 Rust commands (watcher, thumbnails, Recycle Bin, drag-out).
- */
+function createFreshMetadata(rootPath: string, entries: FileEntry[]): DeskMetadata {
+  const cards: DeskMetadata["cards"] = {};
+  // Place initial unorganized files in clean rows around the desk, leaving center clear.
+  const cols = 5;
+  entries.forEach((entry, idx) => {
+    const col = idx % cols;
+    const row = Math.floor(idx / cols);
+    cards[entry.id] = {
+      x: 40 + col * 168,
+      y: 48 + row * 184,
+      zIndex: idx + 1,
+    };
+  });
+
+  return {
+    version: 1,
+    deskPath: rootPath,
+    activeThemeId: DEFAULT_THEME_ID,
+    showPreviews: true,
+    cards,
+    stacks: [],
+  };
+}
+
 export class TauriDeskBackend implements DeskBackend {
   readonly mode = "tauri" as const;
-  private fallback = new MockDeskBackend();
 
   async loadDefaultDesk(): Promise<DeskSnapshot> {
-    const info = await invoke<RustDeskInfo>("get_default_desk");
-    const mock = await this.fallback.loadDefaultDesk();
+    const dto = await invoke<RustDeskSnapshotDto>("load_default_desk");
+    const metadata =
+      dto.metadata && dto.metadata.version === 1
+        ? dto.metadata
+        : createFreshMetadata(dto.rootPath, dto.entries);
+
     return {
-      ...mock,
-      deskId: info.deskId,
-      rootPath: info.rootPath,
-      label: info.label,
-      metadata: {
-        ...mock.metadata,
-        deskPath: info.rootPath,
-      },
+      deskId: dto.deskId,
+      rootPath: dto.rootPath,
+      label: dto.label,
+      entries: dto.entries,
+      metadata,
     };
   }
 
   async saveDeskMetadata(deskId: string, metadata: DeskMetadata): Promise<void> {
-    return this.fallback.saveDeskMetadata(deskId, metadata);
+    await invoke("save_desk_metadata", { deskId, metadata });
   }
 
   async loadCustomThemes(): Promise<DeskTheme[]> {
-    return this.fallback.loadCustomThemes();
+    const raw = await invoke<DeskTheme[]>("load_custom_themes");
+    return Array.isArray(raw) ? raw : [];
   }
 
   async saveCustomThemes(themes: DeskTheme[]): Promise<void> {
-    return this.fallback.saveCustomThemes(themes);
+    await invoke("save_custom_themes", { themes });
+  }
+
+  async loadSettings(): Promise<AppSettings> {
+    return invoke<AppSettings>("load_settings");
+  }
+
+  async saveSettings(settings: AppSettings): Promise<void> {
+    await invoke("save_settings", { settings });
   }
 
   async openEntry(entry: FileEntry): Promise<string> {
-    return this.fallback.openEntry(entry);
+    return invoke<string>("open_entry", {
+      relativePath: entry.relativePath,
+      isFolder: entry.kind === "folder",
+    });
   }
 
-  async createNote(deskId: string, initialText?: string): Promise<FileEntry> {
-    return this.fallback.createNote(deskId, initialText);
+  async createNote(_deskId: string, initialText = "Quick note…"): Promise<FileEntry> {
+    return invoke<FileEntry>("create_note", { initialText });
   }
 
-  async updateNote(entryId: string, content: string): Promise<void> {
-    return this.fallback.updateNote(entryId, content);
+  async updateNote(entry: FileEntry, content: string): Promise<void> {
+    await invoke("update_note", {
+      relativePath: entry.relativePath,
+      content,
+    });
   }
 
   async moveStackToSubfolder(
-    deskId: string,
+    _deskId: string,
     stackName: string,
     fileNames: string[]
   ): Promise<string> {
-    return this.fallback.moveStackToSubfolder(deskId, stackName, fileNames);
+    return invoke<string>("move_stack_to_subfolder", {
+      stackName,
+      fileNames,
+    });
   }
 
-  async trashEntry(entryId: string): Promise<void> {
-    return this.fallback.trashEntry(entryId);
+  async trashEntry(entry: FileEntry): Promise<void> {
+    await invoke("trash_entry", { relativePath: entry.relativePath });
+  }
+
+  async subscribeFsChanges(onChange: () => void): Promise<() => void> {
+    const unlisten = await listen("desk-fs-changed", () => {
+      onChange();
+    });
+    return unlisten;
   }
 }

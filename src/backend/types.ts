@@ -61,3 +61,8 @@ export interface DeskSnapshot {
   entries: FileEntry[];
   metadata: DeskMetadata;
 }
+
+export interface AppSettings {
+  globalHotkey: string | null;
+  customDeskPath: string | null;
+}

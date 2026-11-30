@@ -1,5 +1,5 @@
 import type { DeskTheme } from "../theme/schema";
-import type { DeskMetadata, DeskSnapshot, FileEntry } from "./types";
+import type { AppSettings, DeskMetadata, DeskSnapshot, FileEntry } from "./types";
 import { MockDeskBackend } from "./mockAdapter";
 import { TauriDeskBackend } from "./tauriAdapter";
 
@@ -9,15 +9,18 @@ export interface DeskBackend {
   saveDeskMetadata(deskId: string, metadata: DeskMetadata): Promise<void>;
   loadCustomThemes(): Promise<DeskTheme[]>;
   saveCustomThemes(themes: DeskTheme[]): Promise<void>;
+  loadSettings(): Promise<AppSettings>;
+  saveSettings(settings: AppSettings): Promise<void>;
   openEntry(entry: FileEntry): Promise<string>;
   createNote(deskId: string, initialText?: string): Promise<FileEntry>;
-  updateNote(entryId: string, content: string): Promise<void>;
+  updateNote(entry: FileEntry, content: string): Promise<void>;
   moveStackToSubfolder(
     deskId: string,
     stackName: string,
     fileNames: string[]
   ): Promise<string>;
-  trashEntry(entryId: string): Promise<void>;
+  trashEntry(entry: FileEntry): Promise<void>;
+  subscribeFsChanges(onChange: () => void): Promise<() => void>;
 }
 
 export function isTauriRuntime(): boolean {

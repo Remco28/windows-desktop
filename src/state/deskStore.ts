@@ -605,6 +605,69 @@ export function removeCardFromDesk(
   };
 }
 
+/**
+ * Reconciles live filesystem entries with saved DeskMetadata:
+ * - New files detected externally land in the center landing zone with slight natural offsets.
+ * - Externally deleted/moved files are pruned cleanly (dissolving 1-card stacks if needed).
+ */
+export function reconcileEntriesWithMetadata(
+  meta: DeskMetadata,
+  entryIds: string[],
+  centerX: number,
+  centerY: number
+): { metadata: DeskMetadata; addedCount: number; removedCount: number } {
+  const validIds = new Set(entryIds);
+  let next = meta;
+  let removedCount = 0;
+
+  // Prune vanished loose cards
+  for (const cardId of Object.keys(next.cards)) {
+    if (!validIds.has(cardId)) {
+      next = removeCardFromDesk(next, cardId);
+      removedCount += 1;
+    }
+  }
+
+  // Prune vanished stacked cards
+  const stackedIdsToRemove: string[] = [];
+  for (const st of next.stacks) {
+    for (const m of st.members) {
+      if (!validIds.has(m.cardId)) {
+        stackedIdsToRemove.push(m.cardId);
+      }
+    }
+  }
+  for (const cardId of stackedIdsToRemove) {
+    next = removeCardFromDesk(next, cardId);
+    removedCount += 1;
+  }
+
+  // Find newly arrived files not yet tracked in cards or any stack
+  const tracked = new Set<string>(Object.keys(next.cards));
+  for (const st of next.stacks) {
+    for (const m of st.members) tracked.add(m.cardId);
+  }
+
+  const newIds = entryIds.filter((id) => !tracked.has(id));
+  if (newIds.length > 0) {
+    let maxZ = getMaxDeskZ(next);
+    const nextCards = { ...next.cards };
+    newIds.forEach((id, idx) => {
+      maxZ += 1;
+      const offsetX = ((idx % 4) - 1) * 26;
+      const offsetY = Math.floor(idx / 4) * 22 + (idx % 3) * 14;
+      nextCards[id] = {
+        x: Math.round(centerX + offsetX),
+        y: Math.round(centerY + offsetY),
+        zIndex: maxZ,
+      };
+    });
+    next = { ...next, cards: nextCards };
+  }
+
+  return { metadata: next, addedCount: newIds.length, removedCount };
+}
+
 function reorderListByDirection<T>(
   list: T[],
   index: number,

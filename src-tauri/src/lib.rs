@@ -1,36 +1,166 @@
+mod desk_fs;
+mod persistence;
+mod shell_ops;
+mod thumbnails;
+mod window_win;
+
 use directories::UserDirs;
+use persistence::AppSettings;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::path::PathBuf;
+use tauri::{AppHandle, Manager};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DeskInfo {
+pub struct DeskSnapshotDto {
     pub desk_id: String,
     pub root_path: String,
     pub label: String,
+    pub entries: Vec<desk_fs::FileEntryDto>,
+    pub metadata: Option<Value>,
 }
 
-fn default_desktop_dir() -> Result<PathBuf, String> {
+fn resolve_desk_root() -> Result<PathBuf, String> {
+    let settings = persistence::load_settings().unwrap_or_default();
+    if let Some(custom) = settings.custom_desk_path {
+        let p = PathBuf::from(custom);
+        if p.is_dir() {
+            return Ok(p);
+        }
+    }
     UserDirs::new()
         .and_then(|u| u.desktop_dir().map(|p| p.to_path_buf()))
         .ok_or_else(|| "Could not locate user Desktop directory".to_string())
 }
 
+fn register_hotkey(app: &AppHandle, hotkey: Option<&str>) -> Result<(), String> {
+    let manager = app.global_shortcut();
+    let _ = manager.unregister_all();
+    let Some(shortcut_str) = hotkey.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(());
+    };
+
+    manager
+        .on_shortcut(shortcut_str, |app_handle, _shortcut, event| {
+            if event.state() == ShortcutState::Pressed {
+                if let Some(win) = app_handle.get_webview_window("main") {
+                    window_win::toggle_desk_window(&win);
+                }
+            }
+        })
+        .map_err(|e| format!("Could not register global hotkey \"{shortcut_str}\": {e}"))?;
+    Ok(())
+}
+
 #[tauri::command]
-fn get_default_desk() -> Result<DeskInfo, String> {
-    let root = default_desktop_dir()?;
-    let root_str = root.to_string_lossy().to_string();
-    Ok(DeskInfo {
-        desk_id: "desktop".to_string(),
-        root_path: root_str,
+fn load_default_desk() -> Result<DeskSnapshotDto, String> {
+    let root = resolve_desk_root()?;
+    let desk_id = persistence::desk_id_for_path(&root);
+    let entries = desk_fs::scan_desk_directory(&root)?;
+    let meta_path = persistence::desk_metadata_path(&desk_id)?;
+    let metadata = persistence::read_json_optional::<Value>(&meta_path)?;
+
+    Ok(DeskSnapshotDto {
+        desk_id,
+        root_path: root.to_string_lossy().to_string(),
         label: "Desk".to_string(),
+        entries,
+        metadata,
     })
+}
+
+#[tauri::command]
+fn save_desk_metadata(desk_id: String, metadata: Value) -> Result<(), String> {
+    let path = persistence::desk_metadata_path(&desk_id)?;
+    persistence::write_json_atomic(&path, &metadata)
+}
+
+#[tauri::command]
+fn load_custom_themes() -> Result<Value, String> {
+    let path = persistence::custom_themes_path()?;
+    Ok(persistence::read_json_optional::<Value>(&path)?.unwrap_or_else(|| Value::Array(vec![])))
+}
+
+#[tauri::command]
+fn save_custom_themes(themes: Value) -> Result<(), String> {
+    let path = persistence::custom_themes_path()?;
+    persistence::write_json_atomic(&path, &themes)
+}
+
+#[tauri::command]
+fn load_settings() -> Result<AppSettings, String> {
+    persistence::load_settings()
+}
+
+#[tauri::command]
+fn save_settings(app: AppHandle, settings: AppSettings) -> Result<(), String> {
+    register_hotkey(&app, settings.global_hotkey.as_deref())?;
+    persistence::save_settings(&settings)
+}
+
+#[tauri::command]
+fn open_entry(relative_path: String, is_folder: bool) -> Result<String, String> {
+    let root = resolve_desk_root()?;
+    let path = desk_fs::safe_child_path(&root, &relative_path)?;
+    shell_ops::open_entry_external(&path, is_folder)
+}
+
+#[tauri::command]
+fn create_note(initial_text: String) -> Result<desk_fs::FileEntryDto, String> {
+    let root = resolve_desk_root()?;
+    desk_fs::create_note_file(&root, &initial_text)
+}
+
+#[tauri::command]
+fn update_note(relative_path: String, content: String) -> Result<(), String> {
+    let root = resolve_desk_root()?;
+    desk_fs::update_note_file(&root, &relative_path, &content)
+}
+
+#[tauri::command]
+fn move_stack_to_subfolder(stack_name: String, file_names: Vec<String>) -> Result<String, String> {
+    let root = resolve_desk_root()?;
+    desk_fs::move_files_to_subfolder(&root, &stack_name, &file_names)
+}
+
+#[tauri::command]
+fn trash_entry(relative_path: String) -> Result<(), String> {
+    let root = resolve_desk_root()?;
+    let path = desk_fs::safe_child_path(&root, &relative_path)?;
+    shell_ops::trash_entry(&path)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![get_default_desk])
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .setup(|app| {
+            if let Some(win) = app.get_webview_window("main") {
+                window_win::fit_to_work_area(&win);
+            }
+            if let Ok(settings) = persistence::load_settings() {
+                let _ = register_hotkey(app.handle(), settings.global_hotkey.as_deref());
+            }
+            if let Ok(root) = resolve_desk_root() {
+                desk_fs::spawn_desk_watcher(app.handle().clone(), root);
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            load_default_desk,
+            save_desk_metadata,
+            load_custom_themes,
+            save_custom_themes,
+            load_settings,
+            save_settings,
+            open_entry,
+            create_note,
+            update_note,
+            move_stack_to_subfolder,
+            trash_entry,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Desktop by Teamremco");
 }

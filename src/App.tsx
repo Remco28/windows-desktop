@@ -18,11 +18,13 @@ import {
   Monitor,
   Palette,
   Plus,
+  Settings,
   Undo2,
   X,
 } from "lucide-react";
 import { createDeskBackend } from "./backend/adapter";
 import type {
+  AppSettings,
   DeskMetadata,
   DeskSnapshot,
   FileEntry,
@@ -32,6 +34,7 @@ import type {
 import { CardItem } from "./components/CardItem";
 import { ContextMenu, type ContextMenuRow } from "./components/ContextMenu";
 import { PeekModal } from "./components/PeekModal";
+import { SettingsPopover } from "./components/SettingsPopover";
 import { SnoozePickerModal, SnoozedDrawer } from "./components/SnoozePopover";
 import { StackGroup } from "./components/StackGroup";
 import { ThemePopover } from "./components/ThemePopover";
@@ -53,6 +56,7 @@ import {
   moveStackMemberInTab,
   nudgeStackMember,
   pushMetadata,
+  reconcileEntriesWithMetadata,
   redoHistory,
   removeCardFromDesk,
   renameStack,
@@ -113,8 +117,13 @@ export function App() {
   historyRef.current = history;
 
   const [customThemes, setCustomThemes] = useState<DeskTheme[]>([]);
+  const [settings, setSettings] = useState<AppSettings>({
+    globalHotkey: "Alt+Space",
+    customDeskPath: null,
+  });
   const [themeOpen, setThemeOpen] = useState(false);
   const [snoozedOpen, setSnoozedOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [snoozePickerStackId, setSnoozePickerStackId] = useState<string | null>(null);
   const [peekCardId, setPeekCardId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -163,23 +172,75 @@ export function App() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([backend.loadDefaultDesk(), backend.loadCustomThemes()]).then(
-      ([desk, themes]: [DeskSnapshot, DeskTheme[]]) => {
-        if (!active) return;
-        setDeskInfo({
-          deskId: desk.deskId,
-          rootPath: desk.rootPath,
-          label: desk.label,
-        });
-        setEntries(desk.entries);
-        setHistory(createHistory(desk.metadata));
-        setCustomThemes(themes);
-      }
-    );
+    Promise.all([
+      backend.loadDefaultDesk(),
+      backend.loadCustomThemes(),
+      backend.loadSettings(),
+    ]).then(([desk, themes, loadedSettings]: [DeskSnapshot, DeskTheme[], AppSettings]) => {
+      if (!active) return;
+      setDeskInfo({
+        deskId: desk.deskId,
+        rootPath: desk.rootPath,
+        label: desk.label,
+      });
+      setEntries(desk.entries);
+      const center = getDeskCenter();
+      const reconciled = reconcileEntriesWithMetadata(
+        desk.metadata,
+        desk.entries.map((e) => e.id),
+        center.x,
+        center.y
+      );
+      setHistory(createHistory(reconciled.metadata));
+      setCustomThemes(themes);
+      setSettings(loadedSettings);
+    });
     return () => {
       active = false;
     };
-  }, [backend]);
+  }, [backend, getDeskCenter]);
+
+  // Live filesystem watcher subscription (new files land in center landing zone)
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let active = true;
+    backend
+      .subscribeFsChanges(async () => {
+        if (!active) return;
+        const fresh = await backend.loadDefaultDesk();
+        if (!active) return;
+        setEntries(fresh.entries);
+        const currentMeta = historyRef.current?.present;
+        if (!currentMeta) return;
+        const center = getDeskCenter();
+        const res = reconcileEntriesWithMetadata(
+          currentMeta,
+          fresh.entries.map((e) => e.id),
+          center.x,
+          center.y
+        );
+        if (res.addedCount > 0 || res.removedCount > 0) {
+          setHistory((prev) => (prev ? replaceMetadata(prev, res.metadata) : prev));
+          void backend.saveDeskMetadata(fresh.deskId, res.metadata);
+          if (res.addedCount > 0) {
+            setToast(
+              res.addedCount === 1
+                ? "New file landed in center of Desk"
+                : `${res.addedCount} new files landed in center of Desk`
+            );
+          }
+        }
+      })
+      .then((fn) => {
+        if (active) unlisten = fn;
+        else fn();
+      });
+
+    return () => {
+      active = false;
+      if (unlisten) unlisten();
+    };
+  }, [backend, getDeskCenter]);
 
   useEffect(() => {
     applyThemeToDocument(activeTheme);
@@ -403,9 +464,10 @@ export function App() {
           setSnoozePickerStackId(null);
         } else if (contextMenu) {
           setContextMenu(null);
-        } else if (themeOpen || snoozedOpen) {
+        } else if (themeOpen || snoozedOpen || settingsOpen) {
           setThemeOpen(false);
           setSnoozedOpen(false);
+          setSettingsOpen(false);
         } else if (editingNoteCardId) {
           setEditingNoteCardId(null);
         } else if (editingStackId) {
@@ -437,6 +499,7 @@ export function App() {
     peekCardId,
     selectedCardId,
     selectedMulti.size,
+    settingsOpen,
     snoozePickerStackId,
     snoozedOpen,
     themeOpen,
@@ -477,7 +540,9 @@ export function App() {
 
   async function handleSaveNote(entryId: string, nextContent: string) {
     setEditingNoteCardId(null);
-    await backend.updateNote(entryId, nextContent);
+    const target = entryMap.get(entryId);
+    if (!target) return;
+    await backend.updateNote(target, nextContent);
     setEntries((prev) =>
       prev.map((e) =>
         e.id === entryId
@@ -503,12 +568,26 @@ export function App() {
   }
 
   async function handleTrashCard(entry: FileEntry) {
-    await backend.trashEntry(entry.id);
+    await backend.trashEntry(entry);
     setEntries((prev) => prev.filter((e) => e.id !== entry.id));
     commitMetadata((m) => removeCardFromDesk(m, entry.id));
     if (selectedCardId === entry.id) setSelectedCardId(null);
     if (peekCardId === entry.id) setPeekCardId(null);
     notify(`Moved "${entry.fileName}" to Recycle Bin`);
+  }
+
+  async function handleSaveSettings(nextSettings: AppSettings) {
+    try {
+      await backend.saveSettings(nextSettings);
+      setSettings(nextSettings);
+      notify(
+        nextSettings.globalHotkey
+          ? `Global hotkey set to ${nextSettings.globalHotkey}`
+          : "Global hotkey disabled"
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Could not save settings");
+    }
   }
 
   function handleConfirmSnooze(stackId: string, untilMs: number, summary: string) {
@@ -1463,6 +1542,7 @@ export function App() {
       onPointerDown={() => {
         if (themeOpen) setThemeOpen(false);
         if (snoozedOpen) setSnoozedOpen(false);
+        if (settingsOpen) setSettingsOpen(false);
         if (contextMenu) setContextMenu(null);
       }}
     >
@@ -1584,11 +1664,26 @@ export function App() {
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => {
               setSnoozedOpen(false);
+              setSettingsOpen(false);
               setThemeOpen((o) => !o);
             }}
           >
             <Palette size={16} strokeWidth={1.65} />
             Theme
+          </button>
+          <button
+            type="button"
+            className={`ui-btn${settingsOpen ? " ui-btn-active" : ""}`}
+            title="Settings & Global Hotkey"
+            aria-label="Settings"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => {
+              setSnoozedOpen(false);
+              setThemeOpen(false);
+              setSettingsOpen((o) => !o);
+            }}
+          >
+            <Settings size={16} strokeWidth={1.65} />
           </button>
         </div>
       </header>
@@ -1869,6 +1964,15 @@ export function App() {
           onDeleteCustomTheme={handleDeleteCustomTheme}
           onClose={() => setThemeOpen(false)}
           onNotify={notify}
+        />
+
+        <SettingsPopover
+          open={settingsOpen}
+          rootPath={deskInfo.rootPath}
+          mode={backend.mode}
+          settings={settings}
+          onSaveSettings={handleSaveSettings}
+          onClose={() => setSettingsOpen(false)}
         />
 
         <SnoozePickerModal

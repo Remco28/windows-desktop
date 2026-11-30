@@ -1,0 +1,286 @@
+use crate::persistence;
+use crate::thumbnails;
+use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::channel;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileEntryDto {
+    pub id: String,
+    pub file_name: String,
+    pub relative_path: String,
+    pub kind: String,
+    pub extension: String,
+    pub size_bytes: u64,
+    pub modified_at_ms: u64,
+    pub preview_heading: Option<String>,
+    pub preview_text: Option<String>,
+    pub full_text: Option<String>,
+    pub thumbnail_url: Option<String>,
+    pub item_count: Option<usize>,
+}
+
+const IGNORED_NAMES: &[&str] = &["desktop.ini", "thumbs.db", ".ds_store"];
+const TEXT_EXTENSIONS: &[&str] = &[
+    "MD", "TXT", "JSON", "CSV", "LOG", "YAML", "YML", "TOML", "INI", "XML",
+];
+const NOTE_PREFIX: &str = "note-";
+
+pub fn entry_id_for_relative_path(relative_path: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(relative_path.to_lowercase().as_bytes());
+    let digest = hex::encode(hasher.finalize());
+    format!("fs-{}", &digest[..16])
+}
+
+fn system_time_to_ms(t: SystemTime) -> u64 {
+    t.duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn extract_text_preview(path: &Path) -> (Option<String>, Option<String>, Option<String>) {
+    let Ok(raw) = fs::read(path) else {
+        return (None, None, None);
+    };
+    let slice = if raw.len() > 24_576 { &raw[..24_576] } else { &raw };
+    let text = String::from_utf8_lossy(slice).trim().to_string();
+    if text.is_empty() {
+        return (None, None, None);
+    }
+
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    let first = lines.next().map(|l| l.trim_start_matches('#').trim().to_string());
+    let rest: Vec<&str> = lines.take(4).collect();
+    let snippet = if rest.is_empty() {
+        Some(text.chars().take(180).collect())
+    } else {
+        Some(rest.join("\n").chars().take(180).collect())
+    };
+    (first, snippet, Some(text))
+}
+
+pub fn scan_desk_directory(root: &Path) -> Result<Vec<FileEntryDto>, String> {
+    let read_dir = fs::read_dir(root)
+        .map_err(|e| format!("Could not read Desk directory {}: {e}", root.display()))?;
+
+    let mut out = Vec::new();
+    for entry_res in read_dir {
+        let Ok(entry) = entry_res else { continue };
+        let path = entry.path();
+        let file_name = entry.file_name().to_string_lossy().to_string();
+        if IGNORED_NAMES.contains(&file_name.to_lowercase().as_str()) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else { continue };
+        let modified_at_ms = meta.modified().map(system_time_to_ms).unwrap_or(0);
+        let id = entry_id_for_relative_path(&file_name);
+
+        if meta.is_dir() {
+            let item_count = fs::read_dir(&path)
+                .map(|rd| rd.filter_map(Result::ok).count())
+                .unwrap_or(0);
+            out.push(FileEntryDto {
+                id,
+                file_name: file_name.clone(),
+                relative_path: file_name,
+                kind: "folder".to_string(),
+                extension: "DIR".to_string(),
+                size_bytes: 0,
+                modified_at_ms,
+                preview_heading: None,
+                preview_text: None,
+                full_text: None,
+                thumbnail_url: None,
+                item_count: Some(item_count),
+            });
+            continue;
+        }
+
+        let ext_upper = path
+            .extension()
+            .map(|e| e.to_string_lossy().to_uppercase())
+            .unwrap_or_else(|| "FILE".to_string());
+
+        let is_shortcut = ext_upper == "LNK" || ext_upper == "URL";
+        let is_note = (ext_upper == "MD" || ext_upper == "TXT")
+            && file_name.to_lowercase().starts_with(NOTE_PREFIX);
+
+        let kind = if is_shortcut {
+            "shortcut"
+        } else if is_note {
+            "note"
+        } else {
+            "file"
+        };
+
+        let (preview_heading, preview_text, full_text) = if is_note {
+            let content = fs::read_to_string(&path).unwrap_or_default();
+            (None, Some(content.clone()), Some(content))
+        } else if TEXT_EXTENSIONS.contains(&ext_upper.as_str()) {
+            extract_text_preview(&path)
+        } else {
+            (None, None, None)
+        };
+
+        let thumbnail_url = if is_note || is_shortcut {
+            None
+        } else {
+            thumbnails::image_data_url_if_small(&path, &ext_upper)
+                .or_else(|| thumbnails::shell_thumbnail_data_url(&path, modified_ms))
+        };
+
+        out.push(FileEntryDto {
+            id,
+            file_name: file_name.clone(),
+            relative_path: file_name,
+            kind: kind.to_string(),
+            extension: ext_upper,
+            size_bytes: meta.len(),
+            modified_at_ms,
+            preview_heading,
+            preview_text,
+            full_text,
+            thumbnail_url,
+            item_count: None,
+        });
+    }
+
+    out.sort_by(|a, b| a.file_name.to_lowercase().cmp(&b.file_name.to_lowercase()));
+    Ok(out)
+}
+
+pub fn create_note_file(root: &Path, initial_text: &str) -> Result<FileEntryDto, String> {
+    let stamp = system_time_to_ms(SystemTime::now());
+    let mut candidate = format!("{NOTE_PREFIX}{stamp}.md");
+    let mut idx = 2u32;
+    while root.join(&candidate).exists() {
+        candidate = format!("{NOTE_PREFIX}{stamp}-{idx}.md");
+        idx += 1;
+    }
+
+    let path = root.join(&candidate);
+    fs::write(&path, initial_text).map_err(|e| format!("Failed creating Note file: {e}"))?;
+
+    let modified_at_ms = fs::metadata(&path)
+        .and_then(|m| m.modified())
+        .map(system_time_to_ms)
+        .unwrap_or(stamp);
+
+    Ok(FileEntryDto {
+        id: entry_id_for_relative_path(&candidate),
+        file_name: candidate.clone(),
+        relative_path: candidate,
+        kind: "note".to_string(),
+        extension: "MD".to_string(),
+        size_bytes: initial_text.len() as u64,
+        modified_at_ms,
+        preview_heading: None,
+        preview_text: Some(initial_text.to_string()),
+        full_text: Some(initial_text.to_string()),
+        thumbnail_url: None,
+        item_count: None,
+    })
+}
+
+pub fn update_note_file(root: &Path, relative_path: &str, content: &str) -> Result<(), String> {
+    let path = safe_child_path(root, relative_path)?;
+    fs::write(&path, content).map_err(|e| format!("Failed saving Note: {e}"))
+}
+
+fn sanitize_folder_name(raw: &str) -> String {
+    let invalid = ['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .map(|c| if invalid.contains(&c) { '-' } else { c })
+        .collect();
+    let trimmed = cleaned.trim().trim_end_matches('.');
+    if trimmed.is_empty() {
+        "Stack".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub fn safe_child_path(root: &Path, relative_path: &str) -> Result<PathBuf, String> {
+    if relative_path.contains("..") || Path::new(relative_path).is_absolute() {
+        return Err("Invalid relative path".to_string());
+    }
+    Ok(root.join(relative_path))
+}
+
+pub fn move_files_to_subfolder(
+    root: &Path,
+    stack_name: &str,
+    file_names: &[String],
+) -> Result<String, String> {
+    let folder_name = sanitize_folder_name(stack_name);
+    let target_dir = root.join(&folder_name);
+    fs::create_dir_all(&target_dir)
+        .map_err(|e| format!("Failed creating subfolder \"{folder_name}\": {e}"))?;
+
+    let mut moved_count = 0usize;
+    for name in file_names {
+        let src = safe_child_path(root, name)?;
+        if !src.exists() || src == target_dir {
+            continue;
+        }
+        let mut dest = target_dir.join(name);
+        if dest.exists() {
+            let stem = src
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| name.clone());
+            let ext = src
+                .extension()
+                .map(|e| format!(".{}", e.to_string_lossy()))
+                .unwrap_or_default();
+            let mut n = 2u32;
+            while dest.exists() {
+                dest = target_dir.join(format!("{stem} ({n}){ext}"));
+                n += 1;
+            }
+        }
+        fs::rename(&src, &dest)
+            .map_err(|e| format!("Failed moving \"{name}\" into \"{folder_name}\": {e}"))?;
+        moved_count += 1;
+    }
+
+    Ok(format!("Moved {moved_count} items into Desktop\\{folder_name}\\"))
+}
+
+/// Starts a background watcher on the Desk root directory and emits
+/// `desk-fs-changed` (debounced ~250ms) so new files land in the center automatically.
+pub fn spawn_desk_watcher(app: AppHandle, root: PathBuf) {
+    let desk_id = persistence::desk_id_for_path(&root);
+    std::thread::spawn(move || {
+        let (tx, rx) = channel::<notify::Result<Event>>();
+        let Ok(mut watcher): Result<RecommendedWatcher, _> =
+            notify::recommended_watcher(move |res| {
+                let _ = tx.send(res);
+            })
+        else {
+            return;
+        };
+
+        if watcher.watch(&root, RecursiveMode::NonRecursive).is_err() {
+            return;
+        }
+
+        loop {
+            if rx.recv().is_err() {
+                break;
+            }
+            // Drain burst events for 250ms before notifying frontend.
+            while rx.recv_timeout(Duration::from_millis(250)).is_ok() {}
+            let _ = app.emit("desk-fs-changed", &desk_id);
+        }
+    });
+}

@@ -10,6 +10,7 @@ import {
   moveStackMemberInTab,
   nudgeStackMember,
   pushMetadata,
+  reconcileEntriesWithMetadata,
   redoHistory,
   removeCardFromDesk,
   reorderDeskObjectZ,
@@ -199,5 +200,21 @@ describe("deskStore spatial & z-order operations", () => {
     const afterM2 = removeCardFromDesk(afterM1, "m2");
     expect(afterM2.stacks).toHaveLength(0);
     expect(afterM2.cards.m3).toBeDefined();
+  });
+
+  it("reconciles external filesystem additions to the center landing zone and prunes deletions", () => {
+    const meta = sampleMeta();
+    const res = reconcileEntriesWithMetadata(
+      meta,
+      ["a", "m1", "m2", "m3", "new-screenshot"],
+      440,
+      220
+    );
+    expect(res.addedCount).toBe(1);
+    expect(res.removedCount).toBe(2); // b and c removed
+    expect(res.metadata.cards.b).toBeUndefined();
+    expect(res.metadata.cards["new-screenshot"]).toBeDefined();
+    expect(res.metadata.cards["new-screenshot"].x).toBeGreaterThanOrEqual(380);
+    expect(res.metadata.cards["new-screenshot"].y).toBeGreaterThanOrEqual(200);
   });
 });

@@ -1,10 +1,11 @@
 import { DEFAULT_THEME_ID } from "../theme/presets";
 import type { DeskTheme } from "../theme/schema";
 import type { DeskBackend } from "./adapter";
-import type { DeskMetadata, DeskSnapshot, FileEntry } from "./types";
+import type { AppSettings, DeskMetadata, DeskSnapshot, FileEntry } from "./types";
 
 const META_STORAGE_KEY = "teamremco.desktop.mock.meta.v1";
 const THEMES_STORAGE_KEY = "teamremco.desktop.mock.themes.v1";
+const SETTINGS_STORAGE_KEY = "teamremco.desktop.mock.settings.v1";
 
 const NOW = Date.now();
 const HOUR = 3_600_000;
@@ -277,6 +278,24 @@ export class MockDeskBackend implements DeskBackend {
     }
   }
 
+  async loadSettings(): Promise<AppSettings> {
+    try {
+      const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+      if (raw) return JSON.parse(raw) as AppSettings;
+    } catch {
+      // Ignore storage read errors in mock mode.
+    }
+    return { globalHotkey: "Alt+Space", customDeskPath: null };
+  }
+
+  async saveSettings(settings: AppSettings): Promise<void> {
+    try {
+      window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    } catch {
+      // Ignore storage quota errors in mock mode.
+    }
+  }
+
   async openEntry(entry: FileEntry): Promise<string> {
     if (entry.kind === "folder") {
       return `Opened "${entry.fileName}" in Windows File Explorer`;
@@ -301,13 +320,13 @@ export class MockDeskBackend implements DeskBackend {
     return note;
   }
 
-  async updateNote(entryId: string, content: string): Promise<void> {
-    const entry = this.entries.find((e) => e.id === entryId);
-    if (entry) {
-      entry.previewText = content;
-      entry.fullText = content;
-      entry.sizeBytes = content.length;
-      entry.modifiedAtMs = Date.now();
+  async updateNote(entry: FileEntry, content: string): Promise<void> {
+    const target = this.entries.find((e) => e.id === entry.id);
+    if (target) {
+      target.previewText = content;
+      target.fullText = content;
+      target.sizeBytes = content.length;
+      target.modifiedAtMs = Date.now();
     }
   }
 
@@ -319,7 +338,11 @@ export class MockDeskBackend implements DeskBackend {
     return `Moved ${fileNames.length} items into Desktop\\${stackName}\\`;
   }
 
-  async trashEntry(entryId: string): Promise<void> {
-    this.entries = this.entries.filter((e) => e.id !== entryId);
+  async trashEntry(entry: FileEntry): Promise<void> {
+    this.entries = this.entries.filter((e) => e.id !== entry.id);
+  }
+
+  async subscribeFsChanges(_onChange: () => void): Promise<() => void> {
+    return () => {};
   }
 }
