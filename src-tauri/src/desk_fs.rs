@@ -305,6 +305,45 @@ pub fn move_files_to_subfolder(
     Ok(format!("Moved {moved_count} items into Desktop\\{folder_name}\\"))
 }
 
+pub fn move_single_file_to_folder(
+    root: &Path,
+    file_name: &str,
+    folder_name: &str,
+) -> Result<String, String> {
+    let src = safe_child_path(root, file_name)?;
+    let target_dir = safe_child_path(root, folder_name)?;
+    if !src.exists() {
+        return Err(format!("File \"{file_name}\" no longer exists"));
+    }
+    if !target_dir.is_dir() {
+        return Err(format!("Folder \"{folder_name}\" does not exist"));
+    }
+    if src == target_dir {
+        return Err("Cannot move a folder into itself".to_string());
+    }
+
+    let mut dest = target_dir.join(file_name);
+    if dest.exists() {
+        let stem = src
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| file_name.to_string());
+        let ext = src
+            .extension()
+            .map(|e| format!(".{}", e.to_string_lossy()))
+            .unwrap_or_default();
+        let mut n = 2u32;
+        while dest.exists() {
+            dest = target_dir.join(format!("{stem} ({n}){ext}"));
+            n += 1;
+        }
+    }
+
+    fs::rename(&src, &dest)
+        .map_err(|e| format!("Failed moving \"{file_name}\" into \"{folder_name}\": {e}"))?;
+    Ok(format!("Moved \"{file_name}\" into {folder_name}\\"))
+}
+
 pub fn spawn_desk_watcher(app: AppHandle, root: PathBuf) {
     let desk_id = persistence::desk_id_for_path(&root);
     std::thread::spawn(move || {

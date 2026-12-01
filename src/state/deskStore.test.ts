@@ -2,15 +2,23 @@ import { describe, expect, it } from "vitest";
 import {
   CARD_DENSITY_DIMENSIONS,
   type DeskMetadata,
+  type FileEntry,
   type LegacyDeskMetadataV1,
 } from "../backend/types";
 import {
+  CALM_DESK_INITIAL_LIMIT,
   addCardToStackInTab,
+  addDrawerCardToStack,
   addLooseCardToStack,
   addLooseCardsToStack,
+  applyAiStackPlan,
+  arrangeLooseCardsCleanly,
+  buildCalmInitialMetadata,
   createHistory,
   detachStackMember,
+  detectAndRecoverClutteredPileup,
   ensureNormalizedMetadata,
+  findOpenDeskSlot,
   getReadingOrderRange,
   getZPositionBounds,
   groupLooseCardsIntoStack,
@@ -19,6 +27,7 @@ import {
   normToCardPx,
   nudgeStackMember,
   packEntriesIntoNormalizedLayout,
+  placeDrawerCardOnDesk,
   pushMetadata,
   reconcileEntriesWithMetadata,
   redoHistory,
@@ -26,6 +35,7 @@ import {
   reorderDeskObjectZ,
   reorderStackMemberZ,
   snoozeStack,
+  sweepStaleLooseToDrawer,
   tidyStack,
   undoHistory,
   ungroupStack,
@@ -107,7 +117,23 @@ describe("deskStore normalized layout, ultrawide, and multi-select operations", 
       stacks: [],
     };
 
-    const migrated = ensureNormalizedMetadata(legacy, legacy.deskPath, ids, VP_1080, DIMS);
+    const entries: FileEntry[] = ids.map((id, i) => ({
+      id,
+      fileName: `${id}.pdf`,
+      relativePath: `${id}.pdf`,
+      kind: "file",
+      extension: "PDF",
+      sizeBytes: 1000,
+      modifiedAtMs: 1_700_000_000_000 + i * 1000,
+    }));
+
+    const { metadata: migrated } = ensureNormalizedMetadata(
+      legacy,
+      legacy.deskPath,
+      entries,
+      VP_1080,
+      DIMS
+    );
     expect(migrated.version).toBe(2);
     expect(Object.keys(migrated.cards)).toHaveLength(105);
     expect(migrated.cards["legacy-104"].y).toBeLessThanOrEqual(1);
@@ -219,5 +245,92 @@ describe("deskStore normalized layout, ultrawide, and multi-select operations", 
     expect(reconciled.removedCount).toBe(3);
     expect(reconciled.metadata.cards["new-pdf"].x).toBeGreaterThan(0.35);
     expect(reconciled.metadata.cards["new-pdf"].x).toBeLessThan(0.65);
+  });
+
+  it("keeps cluttered 105-file first launch calm via Unsorted Drawer and recovers buried pileups", () => {
+    const now = Date.now();
+    const entries: FileEntry[] = Array.from({ length: 105 }, (_, i) => ({
+      id: `f-${i}`,
+      fileName: `doc-${i}.pdf`,
+      relativePath: `doc-${i}.pdf`,
+      kind: "file",
+      extension: "PDF",
+      sizeBytes: 1024,
+      modifiedAtMs: now - i * 86_400_000,
+    }));
+
+    const fresh = buildCalmInitialMetadata(entries, "C:\\Desktop", VP_1080, DIMS);
+    expect(Object.keys(fresh.metadata.cards)).toHaveLength(CALM_DESK_INITIAL_LIMIT);
+    expect(fresh.tuckedToDrawer).toBe(105 - CALM_DESK_INITIAL_LIMIT);
+    expect(fresh.metadata.drawerIds).toHaveLength(105 - CALM_DESK_INITIAL_LIMIT);
+
+    // Simulate the v1.1 bottom-edge pileup (70 cards clamped at y = 1.0) + 1 existing stack
+    const pileupCards: DeskMetadata["cards"] = {};
+    entries.slice(0, 70).forEach((e, idx) => {
+      pileupCards[e.id] = { x: (idx % 5) * 0.15, y: 1.0, zIndex: idx + 1 };
+    });
+    const piledMeta: DeskMetadata = {
+      ...sampleMeta(),
+      cards: pileupCards,
+      drawerIds: [],
+    };
+    const recovered = detectAndRecoverClutteredPileup(piledMeta, entries, VP_1080, DIMS);
+    expect(recovered.recoveredToDrawer).toBeGreaterThan(40);
+    expect(Object.keys(recovered.metadata.cards).length).toBeLessThanOrEqual(
+      CALM_DESK_INITIAL_LIMIT
+    );
+    expect(recovered.metadata.stacks).toHaveLength(1); // Existing stacks preserved
+  });
+
+  it("finds unobstructed slots, sweeps stale loose cards, pulls from Drawer, and applies AI Stack plan", () => {
+    const now = Date.now();
+    const entries: FileEntry[] = [
+      { id: "a", fileName: "80_Elizabeth.pdf", relativePath: "80_Elizabeth.pdf", kind: "file", extension: "PDF", sizeBytes: 100, modifiedAtMs: now - 2 * 86_400_000 },
+      { id: "b", fileName: "apt3c_report.pdf", relativePath: "apt3c_report.pdf", kind: "file", extension: "PDF", sizeBytes: 100, modifiedAtMs: now - 45 * 86_400_000 },
+      { id: "c", fileName: "401k_est.xlsx", relativePath: "401k_est.xlsx", kind: "file", extension: "XLSX", sizeBytes: 100, modifiedAtMs: now - 60 * 86_400_000 },
+      { id: "d", fileName: "fencing_guide.pdf", relativePath: "fencing_guide.pdf", kind: "file", extension: "PDF", sizeBytes: 100, modifiedAtMs: now - 90 * 86_400_000 },
+    ];
+
+    const meta = sampleMeta();
+    const openSlot = findOpenDeskSlot(meta, VP_1080, DIMS);
+    expect(openSlot).not.toBeNull();
+
+    // Sweep files older than 30 days into Drawer
+    const swept = sweepStaleLooseToDrawer(meta, entries, 30, now);
+    expect(swept.sweptCount).toBe(3); // b, c, d
+    expect(swept.metadata.cards.a).toBeDefined();
+    expect(swept.metadata.drawerIds).toEqual(expect.arrayContaining(["b", "c", "d"]));
+
+    // Pull one back from Drawer onto Desk & add another directly into an existing Stack
+    const pulled = placeDrawerCardOnDesk(swept.metadata, "b", VP_1080, DIMS);
+    expect(pulled.placed).toBe(true);
+    expect(pulled.metadata.cards.b).toBeDefined();
+    expect(pulled.metadata.drawerIds).not.toContain("b");
+
+    const stacked = addDrawerCardToStack(pulled.metadata, "c", "st-1");
+    expect(stacked.stacks[0].members.some((m) => m.cardId === "c")).toBe(true);
+
+    // Arrange cleanly
+    const arranged = arrangeLooseCardsCleanly(meta, VP_1080, DIMS);
+    expect(arranged.arrangedCount).toBe(4);
+
+    // Apply AI Stack plan across loose + Drawer items
+    const aiApplied = applyAiStackPlan(
+      swept.metadata,
+      entries,
+      {
+        stacks: [
+          { label: "Apartment 3C", files: ["80_Elizabeth.pdf", "apt3c_report.pdf"] },
+          { label: "Finances", files: ["401k_est.xlsx", "nonexistent_hallucination.pdf"] },
+        ],
+        drawer: ["fencing_guide.pdf"],
+      },
+      ["#C4633E", "#3B6FD8"],
+      VP_1080,
+      DIMS
+    );
+    expect(aiApplied.stacksCreated).toBe(2);
+    expect(aiApplied.filesGrouped).toBe(3);
+    expect(aiApplied.metadata.drawerIds).toContain("d");
   });
 });

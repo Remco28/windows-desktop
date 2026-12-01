@@ -1224,3 +1224,406 @@
   font-size: var(--text-caption);
   color: var(--muted);
 }
+
+/* ---------- Unsorted Drawer Panel ---------- */
+.drawer-panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 372px;
+  max-width: 100%;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  box-shadow: var(--card-shadow-lift);
+  padding: var(--space-4);
+  z-index: 620;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.drawer-title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.drawer-search-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.drawer-search-ico {
+  position: absolute;
+  left: var(--space-2);
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.drawer-search-input {
+  padding-left: var(--space-6);
+}
+
+.drawer-sort-row {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.drawer-sort-pill {
+  flex: 1;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--card-bg);
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+  transition: background var(--duration-short) ease, color var(--duration-short) ease, border-color var(--duration-short) ease;
+}
+
+.drawer-sort-pill:hover {
+  color: var(--ink);
+  background: var(--surface-hover);
+}
+
+.drawer-sort-pill.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.drawer-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-right: var(--space-1);
+}
+
+.drawer-row {
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--card-bg);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  transition: border-color var(--duration-short) ease;
+}
+
+.drawer-row:hover {
+  border-color: var(--muted);
+}
+
+.drawer-thumb {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-hover);
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.drawer-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.drawer-row-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.drawer-row-name {
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.drawer-row-meta {
+  font-size: var(--text-caption);
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.drawer-row-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+}
+
+.icon-btn.is-danger-hover:hover {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+/* ---------- Rapid Triage Modal ---------- */
+.triage-dialog {
+  width: 820px;
+  max-width: 100%;
+  max-height: 88%;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--card-shadow-lift);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.triage-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  overflow: hidden;
+}
+
+.triage-preview-pane {
+  padding: var(--space-4);
+  background: var(--card-bg);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.triage-file-banner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.triage-file-name {
+  font-size: var(--text-title);
+  font-weight: var(--weight-semibold);
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.triage-file-meta {
+  font-size: var(--text-caption);
+  color: var(--muted);
+}
+
+.triage-visual-box {
+  flex: 1;
+  min-height: 220px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  padding: var(--space-3);
+}
+
+.triage-preview-img {
+  max-width: 100%;
+  max-height: 360px;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+  display: block;
+}
+
+.triage-text-preview {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  font-family: var(--font-ui);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.triage-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  text-align: center;
+}
+
+.triage-controls-pane {
+  padding: var(--space-4);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.triage-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.triage-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.triage-chip {
+  height: var(--control-height);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--card-bg);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: pointer;
+  transition: background var(--duration-short) ease, border-color var(--duration-short) ease;
+}
+
+.triage-chip:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--accent);
+}
+
+.triage-chip.is-dashed {
+  border-style: dashed;
+  color: var(--muted);
+}
+
+.triage-key {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  color: var(--muted);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--surface-hover);
+}
+
+.triage-new-stack-row {
+  width: 100%;
+  display: flex;
+  gap: var(--space-2);
+}
+
+.triage-footer {
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+
+.triage-footer-left {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.ui-btn.is-danger-btn {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.ui-btn.is-danger-btn:hover:not(:disabled) {
+  background: var(--danger-soft);
+}
+
+/* ---------- AI Stack Organizer Modal ---------- */
+.ai-org-dialog {
+  width: 580px;
+  max-width: 100%;
+  max-height: 86%;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--card-shadow-lift);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ai-org-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.ai-plan-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.ai-plan-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.ai-plan-row {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--card-bg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.ai-plan-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-body);
+}
+
+.ai-plan-files {
+  font-size: var(--text-caption);
+  color: var(--muted);
+  line-height: 1.4;
+}

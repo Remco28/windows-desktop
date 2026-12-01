@@ -138,6 +138,12 @@ fn move_stack_to_subfolder(stack_name: String, file_names: Vec<String>) -> Resul
 }
 
 #[tauri::command]
+fn move_file_to_folder(file_name: String, folder_name: String) -> Result<String, String> {
+    let root = resolve_desk_root()?;
+    desk_fs::move_single_file_to_folder(&root, &file_name, &folder_name)
+}
+
+#[tauri::command]
 fn trash_entry(relative_path: String) -> Result<(), String> {
     let root = resolve_desk_root()?;
     let path = desk_fs::safe_child_path(&root, &relative_path)?;
@@ -178,6 +184,7 @@ pub fn run() {
             create_note,
             update_note,
             move_stack_to_subfolder,
+            move_file_to_folder,
             trash_entry,
         ])
         .run(tauri::generate_context!())

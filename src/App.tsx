@@ -14,6 +14,7 @@ import {
   Eye,
   EyeOff,
   FolderInput,
+  Inbox,
   Layers,
   Monitor,
   Palette,
@@ -32,13 +33,16 @@ import {
   type StackData,
   type StackMemberLayout,
 } from "./backend/types";
+import { AiOrganizeModal } from "./components/AiOrganizeModal";
 import { CardItem } from "./components/CardItem";
 import { ContextMenu, type ContextMenuRow } from "./components/ContextMenu";
+import { DrawerPanel } from "./components/DrawerPanel";
 import { PeekModal } from "./components/PeekModal";
 import { SettingsPopover } from "./components/SettingsPopover";
 import { SnoozePickerModal, SnoozedDrawer } from "./components/SnoozePopover";
 import { StackGroup } from "./components/StackGroup";
 import { ThemePopover } from "./components/ThemePopover";
+import { TriageModal } from "./components/TriageModal";
 import {
   getCachedPdfThumbnail,
   renderPdfFirstPageThumbnail,
@@ -46,16 +50,23 @@ import {
 import {
   PULL_OUT_THRESHOLD,
   addCardToStackInTab,
+  addDrawerCardToStack,
   addLooseCardsToStack,
+  applyAiStackPlan,
+  arrangeLooseCardsCleanly,
   bringLooseCardToFront,
   bringLooseCardsToFront,
   bringStackToFront,
   cardPxToNorm,
   clamp,
   createHistory,
+  createStackFromDrawerCard,
   detachStackMember,
+  detectAndRecoverClutteredPileup,
   ensureNormalizedMetadata,
   findCardStack,
+  findOpenDeskSlot,
+  getDrawerIds,
   getMaxDeskZ,
   getReadingOrderRange,
   getStackFootprint,
@@ -68,7 +79,7 @@ import {
   normToCardPx,
   normToStackPx,
   nudgeStackMember,
-  packEntriesIntoNormalizedLayout,
+  placeDrawerCardOnDesk,
   pushMetadata,
   reconcileEntriesWithMetadata,
   redoHistory,
@@ -80,6 +91,8 @@ import {
   setStackColor,
   snoozeStack,
   stackPxToNorm,
+  sweepLooseToDrawer,
+  sweepStaleLooseToDrawer,
   tidyStack,
   toggleLooseCardPreview,
   toggleStackPreviews,
@@ -87,6 +100,7 @@ import {
   ungroupStack,
   wakeExpiredStacks,
   wakeStack,
+  type AiStackPlan,
   type DeskHistory,
   type ViewportSize,
   type ZDirection,
@@ -156,6 +170,9 @@ export function App() {
   const [themeOpen, setThemeOpen] = useState(false);
   const [snoozedOpen, setSnoozedOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [triageOpen, setTriageOpen] = useState(false);
+  const [aiOrganizeOpen, setAiOrganizeOpen] = useState(false);
   const [snoozePickerStackId, setSnoozePickerStackId] = useState<string | null>(null);
   const [peekCardId, setPeekCardId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -236,22 +253,36 @@ export function App() {
       setSettings({ ...loadedSettings, cardDensity: density });
       setCustomThemes(themes);
 
-      const normalized = ensureNormalizedMetadata(
+      const { metadata: normalized, tuckedToDrawer } = ensureNormalizedMetadata(
         desk.metadata,
         desk.rootPath,
-        desk.entries.map((e) => e.id),
+        desk.entries,
         initVp,
         initDims
       );
+      const { metadata: recovered, recoveredToDrawer } =
+        detectAndRecoverClutteredPileup(normalized, desk.entries, initVp, initDims);
       const reconciled = reconcileEntriesWithMetadata(
-        normalized,
+        recovered,
         desk.entries.map((e) => e.id),
         initVp,
         initDims
       );
       setHistory(createHistory(reconciled.metadata));
-      if (!desk.metadata || desk.metadata.version !== 2 || reconciled.addedCount > 0 || reconciled.removedCount > 0) {
+      if (
+        !desk.metadata ||
+        desk.metadata.version !== 2 ||
+        recoveredToDrawer > 0 ||
+        reconciled.addedCount > 0 ||
+        reconciled.removedCount > 0
+      ) {
         void backend.saveDeskMetadata(desk.deskId, reconciled.metadata);
+      }
+      const totalTucked = tuckedToDrawer + recoveredToDrawer;
+      if (totalTucked > 0) {
+        setToast(
+          `Kept recent items on your Desk and tucked ${totalTucked} older items into the Drawer`
+        );
       }
     });
     return () => {
@@ -317,9 +348,11 @@ export function App() {
           void backend.saveDeskMetadata(fresh.deskId, res.metadata);
           if (res.addedCount > 0) {
             setToast(
-              res.addedCount === 1
-                ? "New file landed near the center of Desk"
-                : `${res.addedCount} new files landed near the center of Desk`
+              res.addedToDrawerCount > 0
+                ? `${res.addedCount} new file(s) arrived (${res.addedToDrawerCount} placed in Drawer — Desk full)`
+                : res.addedCount === 1
+                  ? "New file landed near the center of Desk"
+                  : `${res.addedCount} new files landed near the center of Desk`
             );
           }
         }
@@ -550,13 +583,16 @@ export function App() {
       }
 
       if (e.key === "Escape") {
-        if (peekCardId) setPeekCardId(null);
+        if (aiOrganizeOpen) setAiOrganizeOpen(false);
+        else if (triageOpen) setTriageOpen(false);
+        else if (peekCardId) setPeekCardId(null);
         else if (snoozePickerStackId) setSnoozePickerStackId(null);
         else if (contextMenu) setContextMenu(null);
-        else if (themeOpen || snoozedOpen || settingsOpen) {
+        else if (themeOpen || snoozedOpen || settingsOpen || drawerOpen) {
           setThemeOpen(false);
           setSnoozedOpen(false);
           setSettingsOpen(false);
+          setDrawerOpen(false);
         } else if (editingNoteCardId) setEditingNoteCardId(null);
         else if (editingStackId) setEditingStackId(null);
         else if (focusedStackId) {
@@ -573,8 +609,10 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     activeTab,
+    aiOrganizeOpen,
     closeStackTab,
     contextMenu,
+    drawerOpen,
     editingNoteCardId,
     editingStackId,
     focusedStackId,
@@ -591,6 +629,7 @@ export function App() {
     snoozePickerStackId,
     snoozedOpen,
     themeOpen,
+    triageOpen,
   ]);
 
   if (!deskInfo || !metadata || !history) {
@@ -612,7 +651,15 @@ export function App() {
   for (const st of metadata.stacks) {
     for (const m of st.members) stackedCardIds.add(m.cardId);
   }
-  const looseEntries = entries.filter((e) => !stackedCardIds.has(e.id));
+  const drawerIdSet = new Set<string>(getDrawerIds(metadata));
+  const drawerEntries = getDrawerIds(metadata)
+    .map((id) => entryMap.get(id))
+    .filter((e): e is FileEntry => Boolean(e));
+  const looseEntries = entries.filter(
+    (e) => !stackedCardIds.has(e.id) && !drawerIdSet.has(e.id)
+  );
+  const unstackedEntries = [...looseEntries, ...drawerEntries];
+  const desktopFolders = entries.filter((e) => e.kind === "folder");
   const cloudOnlyCount = entries.filter((e) => e.isCloudOnly).length;
 
   const activeStackTab =
@@ -691,17 +738,104 @@ export function App() {
   }
 
   function handleRepackLooseCards() {
-    const looseIds = looseEntries.map((e) => e.id);
-    if (looseIds.length === 0) return;
-    commitMetadata((prev) => ({
-      ...prev,
-      cards: packEntriesIntoNormalizedLayout(
-        looseIds,
+    if (looseEntries.length === 0) return;
+    let arranged = 0;
+    let overflow = 0;
+    commitMetadata((prev) => {
+      const res = arrangeLooseCardsCleanly(
+        prev,
         viewportRef.current,
         dimsRef.current
-      ),
-    }));
-    notify(`Arranged ${looseIds.length} loose cards to fit screen`);
+      );
+      arranged = res.arrangedCount;
+      overflow = res.overflowToDrawer;
+      return res.metadata;
+    });
+    notify(
+      overflow > 0
+        ? `Arranged ${arranged} cards cleanly and tucked ${overflow} overflow into Drawer`
+        : `Arranged ${arranged} loose cards cleanly with zero overlap`
+    );
+  }
+
+  function handleSweepStale30d() {
+    let swept = 0;
+    commitMetadata((prev) => {
+      const res = sweepStaleLooseToDrawer(prev, entries, 30);
+      swept = res.sweptCount;
+      return res.metadata;
+    });
+    notify(
+      swept > 0
+        ? `Swept ${swept} items older than 30 days into Drawer`
+        : "No loose items on Desk are older than 30 days"
+    );
+  }
+
+  function handleSweepAllLoose() {
+    const ids = looseEntries.map((e) => e.id);
+    if (ids.length === 0) return;
+    commitMetadata((prev) => sweepLooseToDrawer(prev, ids).metadata);
+    setSelectedCardId(null);
+    setSelectedMulti(new Set());
+    notify(`Swept ${ids.length} loose items into Drawer`);
+  }
+
+  function handlePlaceFromDrawer(cardId: string) {
+    let placed = false;
+    commitMetadata((prev) => {
+      const res = placeDrawerCardOnDesk(
+        prev,
+        cardId,
+        viewportRef.current,
+        dimsRef.current
+      );
+      placed = res.placed;
+      return res.metadata;
+    });
+    if (placed) {
+      setSelectedCardId(cardId);
+      notify("Placed onto an open spot on your Desk");
+    } else {
+      notify("Desk is full — group or sweep a few cards first to make room");
+    }
+  }
+
+  async function handleMoveFileToFolder(entry: FileEntry, folderName: string) {
+    if (!deskInfo) return;
+    try {
+      const msg = await backend.moveFileToFolder(deskInfo.deskId, entry, folderName);
+      setEntries((prev) => prev.filter((e) => e.id !== entry.id));
+      commitMetadata((prev) =>
+        removeCardFromDesk(prev, entry.id, viewportRef.current, dimsRef.current)
+      );
+      notify(msg);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Could not move file into folder");
+    }
+  }
+
+  function handleApplyAiPlan(plan: AiStackPlan) {
+    let stacksCreated = 0;
+    let filesGrouped = 0;
+    commitMetadata((prev) => {
+      const res = applyAiStackPlan(
+        prev,
+        entries,
+        plan,
+        activeTheme.stackPalette,
+        viewportRef.current,
+        dimsRef.current
+      );
+      stacksCreated = res.stacksCreated;
+      filesGrouped = res.filesGrouped;
+      return res.metadata;
+    });
+    setDrawerOpen(false);
+    setActiveTab("desk");
+    notify(
+      `Organized ${filesGrouped} files across ${stacksCreated} new stack(s) — Ctrl+Z to undo`
+    );
   }
 
   function handleConfirmSnooze(stackId: string, untilMs: number, summary: string) {
@@ -1365,19 +1499,24 @@ export function App() {
       return;
     }
 
-    const jitterX = (Math.random() - 0.5) * 0.04;
-    const jitterY = (Math.random() - 0.5) * 0.04;
-    commitMetadata((prev) => ({
-      ...prev,
-      cards: {
-        ...prev.cards,
-        [note.id]: {
-          x: clamp(0.5 + jitterX, 0.05, 0.95),
-          y: clamp(0.48 + jitterY, 0.05, 0.95),
-          zIndex: getMaxDeskZ(prev) + 1,
+    commitMetadata((prev) => {
+      const openSlot =
+        findOpenDeskSlot(prev, viewportRef.current, dimsRef.current) ?? {
+          x: 0.5,
+          y: 0.48,
+        };
+      return {
+        ...prev,
+        cards: {
+          ...prev.cards,
+          [note.id]: {
+            x: openSlot.x,
+            y: openSlot.y,
+            zIndex: getMaxDeskZ(prev) + 1,
+          },
         },
-      },
-    }));
+      };
+    });
     setFocusedStackId(null);
     setSelectedCardId(note.id);
     setEditingNoteCardId(note.id);
@@ -1666,6 +1805,25 @@ export function App() {
           disabled: entry.kind === "folder",
           onSelect: () => commitMetadata((m) => toggleLooseCardPreview(m, cardId)),
         },
+        {
+          kind: "item",
+          id: "tuck-drawer",
+          label:
+            canGroupMulti
+              ? `Move Selected (${selectedMulti.size}) to Drawer`
+              : "Move to Unsorted Drawer",
+          onSelect: () => {
+            const ids = canGroupMulti ? Array.from(selectedMulti) : [cardId];
+            commitMetadata((m) => sweepLooseToDrawer(m, ids).metadata);
+            setSelectedCardId(null);
+            setSelectedMulti(new Set());
+            notify(
+              ids.length === 1
+                ? `Tucked "${entry.fileName}" into Unsorted Drawer`
+                : `Tucked ${ids.length} items into Unsorted Drawer`
+            );
+          },
+        },
         { kind: "divider", id: "d1" },
         {
           kind: "item",
@@ -1740,9 +1898,23 @@ export function App() {
       {
         kind: "item",
         id: "repack",
-        label: "Arrange Loose Cards to Fit Screen",
+        label: "Arrange Loose Cards Cleanly",
         disabled: activeTab !== "desk" || looseEntries.length === 0,
         onSelect: handleRepackLooseCards,
+      },
+      {
+        kind: "item",
+        id: "triage-menu",
+        label: "Rapid Triage…",
+        disabled: unstackedEntries.length === 0,
+        onSelect: () => setTriageOpen(true),
+      },
+      {
+        kind: "item",
+        id: "ai-org-menu",
+        label: "AI Stack Organizer…",
+        disabled: unstackedEntries.length === 0,
+        onSelect: () => setAiOrganizeOpen(true),
       },
       { kind: "divider", id: "d1" },
       {
@@ -1771,6 +1943,7 @@ export function App() {
         if (themeOpen) setThemeOpen(false);
         if (snoozedOpen) setSnoozedOpen(false);
         if (settingsOpen) setSettingsOpen(false);
+        if (drawerOpen) setDrawerOpen(false);
         if (contextMenu) setContextMenu(null);
       }}
     >
@@ -1875,11 +2048,28 @@ export function App() {
           </button>
           <button
             type="button"
+            className={`ui-btn${drawerOpen ? " ui-btn-active" : ""}`}
+            title="Open Unsorted Drawer, Rapid Triage & AI Organizer"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => {
+              setThemeOpen(false);
+              setSettingsOpen(false);
+              setSnoozedOpen(false);
+              setDrawerOpen((o) => !o);
+            }}
+          >
+            <Inbox size={16} strokeWidth={1.65} />
+            Drawer
+            <span className="count-pill">{drawerEntries.length}</span>
+          </button>
+          <button
+            type="button"
             className={`ui-btn${snoozedOpen ? " ui-btn-active" : ""}`}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => {
               setThemeOpen(false);
               setSettingsOpen(false);
+              setDrawerOpen(false);
               setSnoozedOpen((o) => !o);
             }}
           >
@@ -1894,6 +2084,7 @@ export function App() {
             onClick={() => {
               setSnoozedOpen(false);
               setSettingsOpen(false);
+              setDrawerOpen(false);
               setThemeOpen((o) => !o);
             }}
           >
@@ -1909,6 +2100,7 @@ export function App() {
             onClick={() => {
               setSnoozedOpen(false);
               setThemeOpen(false);
+              setDrawerOpen(false);
               setSettingsOpen((o) => !o);
             }}
           >
@@ -2186,6 +2378,27 @@ export function App() {
           </>
         )}
 
+        <DrawerPanel
+          open={drawerOpen}
+          drawerEntries={drawerEntries}
+          looseDeskCount={looseEntries.length}
+          pdfThumbMap={pdfThumbMap}
+          onPlaceOnDesk={handlePlaceFromDrawer}
+          onPeek={(id) => setPeekCardId(id)}
+          onTrash={(entry) => void handleTrashCard(entry)}
+          onStartTriage={() => {
+            setDrawerOpen(false);
+            setTriageOpen(true);
+          }}
+          onOpenAiOrganize={() => {
+            setDrawerOpen(false);
+            setAiOrganizeOpen(true);
+          }}
+          onSweepStale30d={handleSweepStale30d}
+          onSweepAllLoose={handleSweepAllLoose}
+          onClose={() => setDrawerOpen(false)}
+        />
+
         <SnoozedDrawer
           open={snoozedOpen}
           snoozedStacks={snoozedStacks}
@@ -2228,6 +2441,52 @@ export function App() {
           onClose={() => setPeekCardId(null)}
           onOpenExternal={(entry) => void backend.openEntry(entry).then(notify)}
           onSaveNote={(id, content) => void handleSaveNote(id, content)}
+        />
+
+        <TriageModal
+          open={triageOpen}
+          queue={drawerEntries.length > 0 ? drawerEntries : looseEntries}
+          stacks={visibleStacks}
+          desktopFolders={desktopFolders}
+          loadFileBase64={(entry) => backend.readFileBase64(entry)}
+          onAddToStack={(entry, stackId) => {
+            const st = metadata.stacks.find((s) => s.id === stackId);
+            commitMetadata((m) => addDrawerCardToStack(m, entry.id, stackId));
+            if (st) notify(`Added "${entry.fileName}" to "${st.label}"`);
+          }}
+          onCreateStackWithItem={(entry, label) => {
+            const color =
+              activeTheme.stackPalette[
+                metadata.stacks.length % activeTheme.stackPalette.length
+              ] ?? DEFAULT_STACK_PALETTE[0];
+            commitMetadata(
+              (m) =>
+                createStackFromDrawerCard(
+                  m,
+                  entry.id,
+                  label,
+                  color,
+                  viewportRef.current,
+                  dimsRef.current
+                ).metadata
+            );
+            notify(`Created stack "${label}" with "${entry.fileName}"`);
+          }}
+          onMoveToFolder={handleMoveFileToFolder}
+          onKeepOnDesk={(entry) => handlePlaceFromDrawer(entry.id)}
+          onOpenExternal={(entry) => void backend.openEntry(entry).then(notify)}
+          onTrash={handleTrashCard}
+          onClose={() => setTriageOpen(false)}
+        />
+
+        <AiOrganizeModal
+          open={aiOrganizeOpen}
+          unstackedEntries={unstackedEntries}
+          existingStackLabels={visibleStacks.map((s) => s.label)}
+          stackPalette={activeTheme.stackPalette}
+          onApplyPlan={handleApplyAiPlan}
+          onClose={() => setAiOrganizeOpen(false)}
+          onNotify={notify}
         />
 
         {contextMenu && (

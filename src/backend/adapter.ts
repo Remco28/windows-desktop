@@ -20,6 +20,11 @@ export interface DeskBackend {
     stackName: string,
     fileNames: string[]
   ): Promise<string>;
+  moveFileToFolder(
+    deskId: string,
+    entry: FileEntry,
+    folderName: string
+  ): Promise<string>;
   trashEntry(entry: FileEntry): Promise<void>;
   subscribeFsChanges(onChange: () => void): Promise<() => void>;
 }

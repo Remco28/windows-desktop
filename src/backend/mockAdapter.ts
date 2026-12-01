@@ -359,6 +359,15 @@ export class MockDeskBackend implements DeskBackend {
     return `Moved ${fileNames.length} items into Desktop\\${stackName}\\`;
   }
 
+  async moveFileToFolder(
+    _deskId: string,
+    entry: FileEntry,
+    folderName: string
+  ): Promise<string> {
+    this.entries = this.entries.filter((e) => e.id !== entry.id);
+    return `Moved "${entry.fileName}" into ${folderName}\\`;
+  }
+
   async trashEntry(entry: FileEntry): Promise<void> {
     this.entries = this.entries.filter((e) => e.id !== entry.id);
   }

@@ -93,6 +93,8 @@ export interface DeskMetadata {
   showPreviews: boolean;
   cards: Record<string, CardLayout>;
   stacks: StackData[];
+  /** Entry IDs tucked into the off-table Unsorted Drawer (files stay untouched on disk). */
+  drawerIds?: string[];
 }
 
 /** Legacy v1 metadata (stored raw pixel coordinates before v1.1). */

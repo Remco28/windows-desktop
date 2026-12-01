@@ -1,6 +1,7 @@
 import type {
   CardDimensions,
   DeskMetadata,
+  FileEntry,
   LegacyDeskMetadataV1,
   StackData,
   StackMemberLayout,
@@ -26,6 +27,250 @@ export const DESK_PAD_X = 16;
 export const DESK_PAD_TOP = 16;
 export const DESK_PAD_BOTTOM = 16;
 export const STACK_PAD_TOP = 44;
+export const CALM_DESK_INITIAL_LIMIT = 18;
+
+export interface PixelRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+function rectsOverlap(a: PixelRect, b: PixelRect, pad = 8): boolean {
+  return !(
+    a.right + pad <= b.left ||
+    b.right + pad <= a.left ||
+    a.bottom + pad <= b.top ||
+    b.bottom + pad <= a.top
+  );
+}
+
+export function getDrawerIds(meta: DeskMetadata): string[] {
+  return meta.drawerIds ?? [];
+}
+
+export function getOccupiedRects(
+  meta: DeskMetadata,
+  viewport: ViewportSize,
+  dims: CardDimensions,
+  ignoreCardIds?: Set<string>,
+  ignoreStackIds?: Set<string>
+): PixelRect[] {
+  const rects: PixelRect[] = [];
+
+  for (const [id, layout] of Object.entries(meta.cards)) {
+    if (ignoreCardIds?.has(id)) continue;
+    const px = normToCardPx(layout.x, layout.y, viewport, dims.width, dims.height);
+    rects.push({
+      left: px.x,
+      top: px.y,
+      right: px.x + dims.width,
+      bottom: px.y + dims.height,
+    });
+  }
+
+  for (const stack of meta.stacks) {
+    if (stack.snoozedUntilMs !== null) continue;
+    if (ignoreStackIds?.has(stack.id)) continue;
+    const px = normToStackPx(stack, viewport, dims);
+    const fp = getStackFootprint(stack, dims);
+    rects.push({
+      left: px.x,
+      top: Math.max(0, px.y - 34), // include stack label bar
+      right: px.x + fp.width,
+      bottom: px.y + fp.height,
+    });
+  }
+
+  return rects;
+}
+
+/**
+ * Finds the nearest unobstructed normalized (0..1) slot on the Desk so loose
+ * cards and waking stacks never silently bury existing items.
+ * Returns null if the tabletop has no open space left.
+ */
+export function findOpenDeskSlot(
+  meta: DeskMetadata,
+  viewport: ViewportSize,
+  dims: CardDimensions,
+  options?: {
+    boxWidth?: number;
+    boxHeight?: number;
+    topPad?: number;
+    preferPx?: { x: number; y: number };
+    extraOccupied?: PixelRect[];
+  }
+): { x: number; y: number } | null {
+  const boxW = options?.boxWidth ?? dims.width;
+  const boxH = options?.boxHeight ?? dims.height;
+  const topPad = options?.topPad ?? DESK_PAD_TOP;
+  const preferX = options?.preferPx?.x ?? (viewport.width - boxW) / 2;
+  const preferY = options?.preferPx?.y ?? (viewport.height - boxH) / 2;
+
+  const occupied = [
+    ...getOccupiedRects(meta, viewport, dims),
+    ...(options?.extraOccupied ?? []),
+  ];
+
+  const stepX = Math.max(24, Math.round((boxW + 12) / 2));
+  const stepY = Math.max(24, Math.round((boxH + 12) / 2));
+  const maxLeft = Math.max(DESK_PAD_X, viewport.width - boxW - DESK_PAD_X);
+  const maxTop = Math.max(topPad, viewport.height - boxH - DESK_PAD_BOTTOM);
+
+  const candidates: Array<{ px: number; py: number; dist: number }> = [];
+  for (let py = topPad; py <= maxTop; py += stepY) {
+    for (let px = DESK_PAD_X; px <= maxLeft; px += stepX) {
+      const dist = Math.hypot(px - preferX, py - preferY);
+      candidates.push({ px, py, dist });
+    }
+  }
+  candidates.sort((a, b) => a.dist - b.dist);
+
+  for (const c of candidates) {
+    const rect: PixelRect = {
+      left: c.px,
+      top: c.py - (topPad > DESK_PAD_TOP ? 34 : 0),
+      right: c.px + boxW,
+      bottom: c.py + boxH,
+    };
+    if (!occupied.some((occ) => rectsOverlap(rect, occ, 8))) {
+      const usableW = Math.max(1, viewport.width - boxW - DESK_PAD_X * 2);
+      const usableH = Math.max(1, viewport.height - boxH - topPad - DESK_PAD_BOTTOM);
+      return {
+        x: roundNorm((c.px - DESK_PAD_X) / usableW),
+        y: roundNorm((c.py - topPad) / usableH),
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Builds a calm initial Desk for a directory:
+ * - Keeps up to CALM_DESK_INITIAL_LIMIT most recently modified items neatly arranged with zero overlap.
+ * - Tucks any older backlog into the Unsorted Drawer (files remain untouched on disk).
+ */
+export function buildCalmInitialMetadata(
+  entries: FileEntry[],
+  rootPath: string,
+  viewport: ViewportSize,
+  dims: CardDimensions
+): { metadata: DeskMetadata; tuckedToDrawer: number } {
+  const sortedByRecent = [...entries].sort((a, b) => b.modifiedAtMs - a.modifiedAtMs);
+  const onDesk = sortedByRecent.slice(0, CALM_DESK_INITIAL_LIMIT);
+  const inDrawer = sortedByRecent.slice(CALM_DESK_INITIAL_LIMIT);
+
+  const cards = packEntriesIntoNormalizedLayout(
+    onDesk.map((e) => e.id),
+    viewport,
+    dims
+  );
+
+  return {
+    tuckedToDrawer: inDrawer.length,
+    metadata: {
+      version: 2,
+      deskPath: rootPath,
+      activeThemeId: DEFAULT_THEME_ID,
+      showPreviews: true,
+      cards,
+      stacks: [],
+      drawerIds: inDrawer.map((e) => e.id),
+    },
+  };
+}
+
+/**
+ * Detects a cluttered pileup (e.g. many loose cards severely overlapping each other
+ * on the tabletop from a legacy migration or overflow) and tidies it calmly:
+ * keeps existing Stacks untouched, places the most recent loose cards in clean
+ * non-overlapping slots, and tucks excess older cards into the Unsorted Drawer.
+ */
+export function detectAndRecoverClutteredPileup(
+  meta: DeskMetadata,
+  entries: FileEntry[],
+  viewport: ViewportSize,
+  dims: CardDimensions
+): { metadata: DeskMetadata; recoveredToDrawer: number } {
+  const looseIds = Object.keys(meta.cards);
+  if (looseIds.length <= CALM_DESK_INITIAL_LIMIT) {
+    return { metadata: meta, recoveredToDrawer: 0 };
+  }
+
+  // Count how many loose cards are buried/heavily overlapping another loose card
+  const rects = looseIds.map((id) => {
+    const l = meta.cards[id];
+    const px = normToCardPx(l.x, l.y, viewport, dims.width, dims.height);
+    return {
+      id,
+      left: px.x,
+      top: px.y,
+      right: px.x + dims.width,
+      bottom: px.y + dims.height,
+    };
+  });
+
+  let severelyOverlapping = 0;
+  for (let i = 0; i < rects.length; i++) {
+    for (let j = i + 1; j < rects.length; j++) {
+      const a = rects[i];
+      const b = rects[j];
+      const ox = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+      const oy = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+      if (ox * oy > dims.width * dims.height * 0.35) {
+        severelyOverlapping += 1;
+        break;
+      }
+    }
+  }
+
+  if (severelyOverlapping < 6) {
+    return { metadata: meta, recoveredToDrawer: 0 };
+  }
+
+  const entryById = new Map(entries.map((e) => [e.id, e]));
+  const sortedLoose = [...looseIds].sort(
+    (a, b) => (entryById.get(b)?.modifiedAtMs ?? 0) - (entryById.get(a)?.modifiedAtMs ?? 0)
+  );
+
+  const keepOnDesk = sortedLoose.slice(0, CALM_DESK_INITIAL_LIMIT);
+  const toDrawer = sortedLoose.slice(CALM_DESK_INITIAL_LIMIT);
+
+  let nextMeta: DeskMetadata = {
+    ...meta,
+    cards: {},
+    drawerIds: Array.from(new Set([...getDrawerIds(meta), ...toDrawer])),
+  };
+
+  let z = getMaxDeskZ(nextMeta);
+  const placedCards: DeskMetadata["cards"] = {};
+  const extraDrawer: string[] = [];
+
+  for (const id of keepOnDesk) {
+    const slot = findOpenDeskSlot(nextMeta, viewport, dims, {
+      preferPx: { x: DESK_PAD_X, y: DESK_PAD_TOP },
+    });
+    if (slot) {
+      z += 1;
+      placedCards[id] = { x: slot.x, y: slot.y, zIndex: z };
+      nextMeta = { ...nextMeta, cards: { ...placedCards } };
+    } else {
+      extraDrawer.push(id);
+    }
+  }
+
+  const finalDrawer = Array.from(new Set([...getDrawerIds(nextMeta), ...extraDrawer]));
+  return {
+    recoveredToDrawer: toDrawer.length + extraDrawer.length,
+    metadata: {
+      ...nextMeta,
+      cards: placedCards,
+      drawerIds: finalDrawer,
+    },
+  };
+}
 
 export function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
@@ -166,23 +411,19 @@ export function packEntriesIntoNormalizedLayout(
 export function ensureNormalizedMetadata(
   raw: DeskMetadata | LegacyDeskMetadataV1 | null,
   rootPath: string,
-  entryIds: string[],
+  entries: FileEntry[],
   viewport: ViewportSize,
   dims: CardDimensions
-): DeskMetadata {
+): { metadata: DeskMetadata; tuckedToDrawer: number } {
   if (!raw) {
-    return {
-      version: 2,
-      deskPath: rootPath,
-      activeThemeId: DEFAULT_THEME_ID,
-      showPreviews: true,
-      cards: packEntriesIntoNormalizedLayout(entryIds, viewport, dims),
-      stacks: [],
-    };
+    return buildCalmInitialMetadata(entries, rootPath, viewport, dims);
   }
 
   if (raw.version === 2) {
-    return raw;
+    return {
+      tuckedToDrawer: 0,
+      metadata: { ...raw, drawerIds: raw.drawerIds ?? [] },
+    };
   }
 
   // Migrate legacy v1 pixel coordinates into normalized 0..1 coordinates.
@@ -194,7 +435,6 @@ export function ensureNormalizedMetadata(
 
   let nextCards: DeskMetadata["cards"];
   if (offScreenCount > 0 && raw.stacks.length === 0) {
-    // Old 5-column default pushed cards off the bottom — cleanly re-pack all loose items into viewport!
     nextCards = packEntriesIntoNormalizedLayout(
       v1Entries.map(([id]) => id),
       viewport,
@@ -214,12 +454,16 @@ export function ensureNormalizedMetadata(
   });
 
   return {
-    version: 2,
-    deskPath: raw.deskPath || rootPath,
-    activeThemeId: raw.activeThemeId || DEFAULT_THEME_ID,
-    showPreviews: raw.showPreviews ?? true,
-    cards: nextCards,
-    stacks: nextStacks,
+    tuckedToDrawer: 0,
+    metadata: {
+      version: 2,
+      deskPath: raw.deskPath || rootPath,
+      activeThemeId: raw.activeThemeId || DEFAULT_THEME_ID,
+      showPreviews: raw.showPreviews ?? true,
+      cards: nextCards,
+      stacks: nextStacks,
+      drawerIds: [],
+    },
   };
 }
 
@@ -794,14 +1038,21 @@ export function removeCardFromDesk(
     shortcutHeight: 96,
   }
 ): DeskMetadata {
+  const existingDrawer = getDrawerIds(meta);
+  const nextDrawer = existingDrawer.includes(cardId)
+    ? existingDrawer.filter((id) => id !== cardId)
+    : existingDrawer;
+
   if (meta.cards[cardId]) {
     const nextCards = { ...meta.cards };
     delete nextCards[cardId];
-    return { ...meta, cards: nextCards };
+    return { ...meta, cards: nextCards, drawerIds: nextDrawer };
   }
 
   const found = findCardStack(meta, cardId);
-  if (!found) return meta;
+  if (!found) {
+    return nextDrawer !== existingDrawer ? { ...meta, drawerIds: nextDrawer } : meta;
+  }
   const { stack } = found;
   const remaining = stack.members.filter((m) => m.cardId !== cardId);
   const nextCards = { ...meta.cards };
@@ -824,6 +1075,7 @@ export function removeCardFromDesk(
       ...meta,
       cards: nextCards,
       stacks: meta.stacks.filter((s) => s.id !== stack.id),
+      drawerIds: nextDrawer,
     };
   }
 
@@ -832,23 +1084,29 @@ export function removeCardFromDesk(
     stacks: meta.stacks.map((s) =>
       s.id === stack.id ? { ...s, members: remaining } : s
     ),
+    drawerIds: nextDrawer,
   };
 }
 
 /**
  * Reconciles live filesystem entries with saved normalized DeskMetadata:
- * - New files detected externally land quietly near the center of the Desk (0.5, 0.5).
- * - Externally deleted/moved files are pruned cleanly.
+ * - Respects items tucked into the Unsorted Drawer (never dumps them back onto the Desk).
+ * - Places newly arrived files into open non-overlapping slots near the Desk center
+ *   (or into the Unsorted Drawer if the tabletop is full).
+ * - Prunes externally deleted/moved files from cards, stacks, and drawerIds.
  */
 export function reconcileEntriesWithMetadata(
   meta: DeskMetadata,
   entryIds: string[],
   viewport: ViewportSize,
   dims: CardDimensions
-): { metadata: DeskMetadata; addedCount: number; removedCount: number } {
+): { metadata: DeskMetadata; addedCount: number; addedToDrawerCount: number; removedCount: number } {
   const validIds = new Set(entryIds);
-  let next = meta;
-  let removedCount = 0;
+  let next: DeskMetadata = {
+    ...meta,
+    drawerIds: getDrawerIds(meta).filter((id) => validIds.has(id)),
+  };
+  let removedCount = getDrawerIds(meta).length - (next.drawerIds?.length ?? 0);
 
   for (const cardId of Object.keys(next.cards)) {
     if (!validIds.has(cardId)) {
@@ -868,32 +1126,362 @@ export function reconcileEntriesWithMetadata(
     removedCount += 1;
   }
 
-  const tracked = new Set<string>(Object.keys(next.cards));
+  const tracked = new Set<string>([
+    ...Object.keys(next.cards),
+    ...getDrawerIds(next),
+  ]);
   for (const st of next.stacks) {
     for (const m of st.members) tracked.add(m.cardId);
   }
 
   const newIds = entryIds.filter((id) => !tracked.has(id));
+  let addedToDrawerCount = 0;
   if (newIds.length > 0) {
     let maxZ = getMaxDeskZ(next);
     const nextCards = { ...next.cards };
-    newIds.forEach((id, idx) => {
-      maxZ += 1;
-      const dxPx = ((idx % 4) - 1.5) * 24;
-      const dyPx = Math.floor(idx / 4) * 20 + (idx % 3) * 10;
-      const norm = cardPxToNorm(
-        viewport.width / 2 - dims.width / 2 + dxPx,
-        viewport.height / 2 - dims.height / 2 + dyPx,
+    const nextDrawer = [...getDrawerIds(next)];
+
+    for (const id of newIds) {
+      const slot = findOpenDeskSlot(
+        { ...next, cards: nextCards },
         viewport,
-        dims.width,
-        dims.height
+        dims
       );
-      nextCards[id] = { x: norm.x, y: norm.y, zIndex: maxZ };
-    });
-    next = { ...next, cards: nextCards };
+      if (slot) {
+        maxZ += 1;
+        nextCards[id] = { x: slot.x, y: slot.y, zIndex: maxZ };
+      } else {
+        nextDrawer.unshift(id);
+        addedToDrawerCount += 1;
+      }
+    }
+
+    next = { ...next, cards: nextCards, drawerIds: nextDrawer };
   }
 
-  return { metadata: next, addedCount: newIds.length, removedCount };
+  return {
+    metadata: next,
+    addedCount: newIds.length,
+    addedToDrawerCount,
+    removedCount,
+  };
+}
+
+export function sweepLooseToDrawer(
+  meta: DeskMetadata,
+  cardIds: string[]
+): { metadata: DeskMetadata; sweptCount: number } {
+  const nextCards = { ...meta.cards };
+  const swept: string[] = [];
+  for (const id of cardIds) {
+    if (nextCards[id]) {
+      delete nextCards[id];
+      swept.push(id);
+    }
+  }
+  if (swept.length === 0) return { metadata: meta, sweptCount: 0 };
+  const nextDrawer = Array.from(new Set([...swept, ...getDrawerIds(meta)]));
+  return {
+    sweptCount: swept.length,
+    metadata: { ...meta, cards: nextCards, drawerIds: nextDrawer },
+  };
+}
+
+export function sweepStaleLooseToDrawer(
+  meta: DeskMetadata,
+  entries: FileEntry[],
+  olderThanDays: number,
+  nowMs = Date.now()
+): { metadata: DeskMetadata; sweptCount: number } {
+  const cutoff = nowMs - olderThanDays * 86_400_000;
+  const entryMap = new Map(entries.map((e) => [e.id, e]));
+  const staleIds = Object.keys(meta.cards).filter((id) => {
+    const entry = entryMap.get(id);
+    return entry ? entry.modifiedAtMs < cutoff : false;
+  });
+  return sweepLooseToDrawer(meta, staleIds);
+}
+
+export function placeDrawerCardOnDesk(
+  meta: DeskMetadata,
+  cardId: string,
+  viewport: ViewportSize,
+  dims: CardDimensions
+): { metadata: DeskMetadata; placed: boolean } {
+  const slot = findOpenDeskSlot(meta, viewport, dims);
+  if (!slot) return { metadata: meta, placed: false };
+  const nextDrawer = getDrawerIds(meta).filter((id) => id !== cardId);
+  return {
+    placed: true,
+    metadata: {
+      ...meta,
+      drawerIds: nextDrawer,
+      cards: {
+        ...meta.cards,
+        [cardId]: { x: slot.x, y: slot.y, zIndex: getMaxDeskZ(meta) + 1 },
+      },
+    },
+  };
+}
+
+export function addDrawerCardToStack(
+  meta: DeskMetadata,
+  cardId: string,
+  stackId: string
+): DeskMetadata {
+  const stack = meta.stacks.find((s) => s.id === stackId);
+  if (!stack) return meta;
+  if (stack.members.some((m) => m.cardId === cardId)) return meta;
+
+  const nextDrawer = getDrawerIds(meta).filter((id) => id !== cardId);
+  const nextCards = { ...meta.cards };
+  delete nextCards[cardId];
+
+  const maxMemberZ = stack.members.reduce((m, item) => Math.max(m, item.zIndex), 0);
+  const idx = stack.members.length;
+  const member: StackMemberLayout = {
+    cardId,
+    dx: clamp(idx * 20, 0, 88),
+    dy: clamp(idx * 20, 0, 88),
+    zIndex: maxMemberZ + 1,
+    tabX: 32 + (idx % 6) * 136,
+    tabY: 72 + Math.floor(idx / 6) * 150,
+  };
+
+  return {
+    ...meta,
+    cards: nextCards,
+    drawerIds: nextDrawer,
+    stacks: meta.stacks.map((s) =>
+      s.id === stackId ? { ...s, members: [...s.members, member] } : s
+    ),
+  };
+}
+
+export function createStackFromDrawerCard(
+  meta: DeskMetadata,
+  cardId: string,
+  label: string,
+  color: string,
+  viewport: ViewportSize,
+  dims: CardDimensions
+): { metadata: DeskMetadata; stackId: string } {
+  const nextDrawer = getDrawerIds(meta).filter((id) => id !== cardId);
+  const nextCards = { ...meta.cards };
+  delete nextCards[cardId];
+
+  const slot = findOpenDeskSlot(meta, viewport, dims, {
+    boxWidth: dims.width + 40,
+    boxHeight: dims.height + 40,
+    topPad: STACK_PAD_TOP,
+  }) ?? { x: 0.45, y: 0.42 };
+
+  const stackId = `stack-${Date.now().toString(36)}`;
+  const newStack: StackData = {
+    id: stackId,
+    label: label.trim() || "New Stack",
+    color,
+    x: slot.x,
+    y: slot.y,
+    zIndex: getMaxDeskZ(meta) + 1,
+    hidePreviews: false,
+    snoozedUntilMs: null,
+    subfolderBackedPath: null,
+    members: [{ cardId, dx: 0, dy: 0, zIndex: 1, tabX: 32, tabY: 72 }],
+  };
+
+  return {
+    stackId,
+    metadata: {
+      ...meta,
+      cards: nextCards,
+      drawerIds: nextDrawer,
+      stacks: [...meta.stacks, newStack],
+    },
+  };
+}
+
+/**
+ * Arranges all loose cards currently on the Desk into crisp non-overlapping slots
+ * avoiding existing Stacks. Any true overflow beyond the tabletop goes to the Drawer.
+ */
+export function arrangeLooseCardsCleanly(
+  meta: DeskMetadata,
+  viewport: ViewportSize,
+  dims: CardDimensions
+): { metadata: DeskMetadata; arrangedCount: number; overflowToDrawer: number } {
+  const looseIds = Object.keys(meta.cards);
+  if (looseIds.length === 0) {
+    return { metadata: meta, arrangedCount: 0, overflowToDrawer: 0 };
+  }
+
+  let working: DeskMetadata = { ...meta, cards: {} };
+  const placedCards: DeskMetadata["cards"] = {};
+  const overflow: string[] = [];
+  let z = getMaxDeskZ(working);
+
+  for (const id of looseIds) {
+    const slot = findOpenDeskSlot(working, viewport, dims, {
+      preferPx: { x: DESK_PAD_X, y: DESK_PAD_TOP },
+    });
+    if (slot) {
+      z += 1;
+      placedCards[id] = { x: slot.x, y: slot.y, zIndex: z };
+      working = { ...working, cards: { ...placedCards } };
+    } else {
+      overflow.push(id);
+    }
+  }
+
+  return {
+    arrangedCount: Object.keys(placedCards).length,
+    overflowToDrawer: overflow.length,
+    metadata: {
+      ...working,
+      cards: placedCards,
+      drawerIds: Array.from(new Set([...overflow, ...getDrawerIds(meta)])),
+    },
+  };
+}
+
+export interface AiStackPlan {
+  stacks: Array<{ label: string; files: string[] }>;
+  drawer?: string[];
+}
+
+/**
+ * Applies a validated AI-generated virtual Stack plan across loose + Drawer items.
+ * 100% virtual (moves zero files on disk) and fully undoable via Ctrl+Z.
+ */
+export function applyAiStackPlan(
+  meta: DeskMetadata,
+  entries: FileEntry[],
+  plan: AiStackPlan,
+  stackPalette: string[],
+  viewport: ViewportSize,
+  dims: CardDimensions
+): { metadata: DeskMetadata; stacksCreated: number; filesGrouped: number } {
+  const byName = new Map<string, FileEntry>();
+  for (const e of entries) {
+    byName.set(e.fileName.toLowerCase(), e);
+  }
+
+  // Only organize unstacked items (loose + Drawer) so existing user Stacks stay intact unless matched by name.
+  const alreadyStacked = new Set<string>();
+  for (const st of meta.stacks) {
+    for (const m of st.members) alreadyStacked.add(m.cardId);
+  }
+
+  let next: DeskMetadata = {
+    ...meta,
+    cards: { ...meta.cards },
+    stacks: meta.stacks.map((s) => ({ ...s, members: [...s.members] })),
+    drawerIds: [...getDrawerIds(meta)],
+  };
+
+  const assigned = new Set<string>();
+  let stacksCreated = 0;
+  let filesGrouped = 0;
+
+  plan.stacks.forEach((group, groupIdx) => {
+    const label = group.label.trim();
+    if (!label) return;
+    const matchedIds: string[] = [];
+    for (const rawName of group.files) {
+      const entry = byName.get(rawName.trim().toLowerCase());
+      if (!entry || alreadyStacked.has(entry.id) || assigned.has(entry.id)) continue;
+      assigned.add(entry.id);
+      matchedIds.push(entry.id);
+    }
+    if (matchedIds.length === 0) return;
+
+    // Match an existing Stack by label if present
+    const existingStack = next.stacks.find(
+      (s) => s.label.toLowerCase() === label.toLowerCase()
+    );
+    if (existingStack) {
+      for (const id of matchedIds) {
+        next = addDrawerCardToStack(next, id, existingStack.id);
+        filesGrouped += 1;
+      }
+      return;
+    }
+
+    // Create a brand-new Stack in an unobstructed slot on the Desk
+    for (const id of matchedIds) {
+      delete next.cards[id];
+      next.drawerIds = getDrawerIds(next).filter((d) => d !== id);
+    }
+
+    const slot = findOpenDeskSlot(next, viewport, dims, {
+      boxWidth: dims.width + 64,
+      boxHeight: dims.height + 64,
+      topPad: STACK_PAD_TOP,
+      preferPx: {
+        x: DESK_PAD_X + (groupIdx % 4) * (dims.width + 90),
+        y: STACK_PAD_TOP + Math.floor(groupIdx / 4) * (dims.height + 90),
+      },
+    }) ?? {
+      x: roundNorm(((groupIdx % 4) + 0.3) / 4.5),
+      y: roundNorm((Math.floor(groupIdx / 4) + 0.3) / 3.2),
+    };
+
+    const color =
+      stackPalette[(next.stacks.length + groupIdx) % stackPalette.length] ??
+      "#3B6FD8";
+
+    const members: StackMemberLayout[] = matchedIds.map((cardId, idx) => ({
+      cardId,
+      dx: clamp(idx * 18, 0, 72),
+      dy: clamp(idx * 18, 0, 72),
+      zIndex: idx + 1,
+      tabX: 32 + (idx % 6) * 136,
+      tabY: 72 + Math.floor(idx / 6) * 150,
+    }));
+
+    next = {
+      ...next,
+      stacks: [
+        ...next.stacks,
+        {
+          id: `stack-ai-${Date.now().toString(36)}-${groupIdx}`,
+          label,
+          color,
+          x: slot.x,
+          y: slot.y,
+          zIndex: getMaxDeskZ(next) + 1,
+          hidePreviews: false,
+          snoozedUntilMs: null,
+          subfolderBackedPath: null,
+          members,
+        },
+      ],
+    };
+    stacksCreated += 1;
+    filesGrouped += matchedIds.length;
+  });
+
+  // Optionally tuck any explicitly deferred filenames into the Drawer
+  if (Array.isArray(plan.drawer)) {
+    const toDrawer: string[] = [];
+    for (const rawName of plan.drawer) {
+      const entry = byName.get(rawName.trim().toLowerCase());
+      if (!entry || alreadyStacked.has(entry.id) || assigned.has(entry.id)) continue;
+      assigned.add(entry.id);
+      if (next.cards[entry.id]) {
+        delete next.cards[entry.id];
+      }
+      toDrawer.push(entry.id);
+    }
+    if (toDrawer.length > 0) {
+      next = {
+        ...next,
+        drawerIds: Array.from(new Set([...getDrawerIds(next), ...toDrawer])),
+      };
+    }
+  }
+
+  return { metadata: next, stacksCreated, filesGrouped };
 }
 
 /**

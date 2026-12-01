@@ -94,6 +94,17 @@ export class TauriDeskBackend implements DeskBackend {
     });
   }
 
+  async moveFileToFolder(
+    _deskId: string,
+    entry: FileEntry,
+    folderName: string
+  ): Promise<string> {
+    return invoke<string>("move_file_to_folder", {
+      fileName: entry.fileName,
+      folderName,
+    });
+  }
+
   async trashEntry(entry: FileEntry): Promise<void> {
     await invoke("trash_entry", { relativePath: entry.relativePath });
   }
