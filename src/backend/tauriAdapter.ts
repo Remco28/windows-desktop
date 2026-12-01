@@ -72,7 +72,7 @@ export class TauriDeskBackend implements DeskBackend {
     });
   }
 
-  async createNote(_deskId: string, initialText = "Quick note…"): Promise<FileEntry> {
+  async createNote(_deskId: string, initialText = ""): Promise<FileEntry> {
     return invoke<FileEntry>("create_note", { initialText });
   }
 

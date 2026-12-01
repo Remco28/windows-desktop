@@ -323,7 +323,7 @@ export class MockDeskBackend implements DeskBackend {
     return null;
   }
 
-  async createNote(_deskId: string, initialText = "New quick note…"): Promise<FileEntry> {
+  async createNote(_deskId: string, initialText = ""): Promise<FileEntry> {
     const stamp = Date.now().toString(36);
     const note: FileEntry = {
       id: `entry-note-${stamp}`,

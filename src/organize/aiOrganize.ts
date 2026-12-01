@@ -22,11 +22,12 @@ function shortAge(modifiedAtMs: number): string {
 
 /**
  * Generates a compact, privacy-safe copy-paste prompt containing ONLY filenames,
- * file types, and relative ages (never file contents).
+ * file types, and relative ages (never file contents), plus optional user context.
  */
 export function buildAiOrganizePrompt(
   unstackedEntries: FileEntry[],
-  existingStackLabels: string[]
+  existingStackLabels: string[],
+  userContext = ""
 ): string {
   const itemLines = unstackedEntries
     .slice(0, 200)
@@ -38,6 +39,10 @@ export function buildAiOrganizePrompt(
     )
     .join("\n");
 
+  const contextBlock = userContext.trim()
+    ? `\nContext about my projects & life:\n${userContext.trim()}\n`
+    : "";
+
   const existingBlock =
     existingStackLabels.length > 0
       ? `\nExisting stacks you may add files into (reuse exact label if appropriate):\n${existingStackLabels
@@ -45,22 +50,24 @@ export function buildAiOrganizePrompt(
           .join("\n")}\n`
       : "";
 
-  return `Help me organize my cluttered Windows Desktop into clean, logical virtual stacks for "Desktop by Teamremco".
-${existingBlock}
+  return `Help me organize my Windows Desktop into clean, high-confidence virtual stacks for "Desktop by Teamremco".
+${contextBlock}${existingBlock}
 Here are my unorganized Desktop items (filename, type, age):
 ${itemLines}
 
 Return ONLY valid JSON matching this exact schema (use exact filenames from the list above):
 {
   "stacks": [
-    { "label": "Short Project or Topic Name", "files": ["file1.pdf", "file2.xlsx"] }
+    { "label": "Specific Project or Topic Name", "files": ["file1.pdf", "file2.xlsx"] }
   ],
-  "drawer": ["old_oneoff_screenshot.png"]
+  "drawer": ["cryptic_id_1234.pdf", "IMG_4821.jpg"]
 }
 
-Rules:
-- Create 4 to 10 clear, practical stacks grouped by project, topic, or household/work area.
-- Put random old one-offs, installers, or unclassifiable clutter into "drawer" (kept off-table in the Unsorted Drawer).
+Strict Rules:
+- Be CONSERVATIVE. Only put files into a stack when you are genuinely confident they belong to the same specific project, topic, or area.
+- NEVER create vague catch-all stacks like "Personal", "Misc", "Other", "General", or "Random".
+- Put anything ambiguous, cryptic (random IDs, camera/video hashes, unclear screenshots), or one-off into "drawer" so I can quickly triage it myself.
+- Prefer stacks with 2+ clearly related items over speculative 1-item stacks.
 - Use the EXACT filenames from the list above. Do not invent filenames.
 - Return ONLY JSON.`;
 }
@@ -91,7 +98,7 @@ export function parseAiOrganizeJson(
       matchedStacks: [],
       drawerFiles: [],
       unknownFiles: [],
-      errors: ["JSON root must be an object with a \"stacks\" array."],
+      errors: ['JSON root must be an object with a "stacks" array.'],
     };
   }
 

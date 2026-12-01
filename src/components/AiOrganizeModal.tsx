@@ -1,8 +1,10 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Check, Copy, Wand2, X } from "lucide-react";
 import type { FileEntry } from "../backend/types";
 import type { AiStackPlan } from "../state/deskStore";
 import { buildAiOrganizePrompt, parseAiOrganizeJson } from "../organize/aiOrganize";
+
+const CONTEXT_STORAGE_KEY = "teamremco.desktop.aiOrganizeContext.v1";
 
 interface AiOrganizeModalProps {
   open: boolean;
@@ -23,12 +25,21 @@ export function AiOrganizeModal({
   onClose,
   onNotify,
 }: AiOrganizeModalProps) {
+  const [userContext, setUserContext] = useState(() => {
+    try {
+      return window.localStorage.getItem(CONTEXT_STORAGE_KEY) ?? "";
+    } catch {
+      return "";
+    }
+  });
   const [jsonDraft, setJsonDraft] = useState("");
   const [promptFallback, setPromptFallback] = useState(false);
+  const [disabledStacks, setDisabledStacks] = useState<Set<string>>(() => new Set());
+  const [removedFiles, setRemovedFiles] = useState<Set<string>>(() => new Set());
 
   const promptText = useMemo(
-    () => buildAiOrganizePrompt(unstackedEntries, existingStackLabels),
-    [unstackedEntries, existingStackLabels]
+    () => buildAiOrganizePrompt(unstackedEntries, existingStackLabels, userContext),
+    [unstackedEntries, existingStackLabels, userContext]
   );
 
   const parsed = useMemo(() => {
@@ -36,7 +47,38 @@ export function AiOrganizeModal({
     return parseAiOrganizeJson(jsonDraft, unstackedEntries);
   }, [jsonDraft, unstackedEntries]);
 
+  useEffect(() => {
+    setDisabledStacks(new Set());
+    setRemovedFiles(new Set());
+  }, [jsonDraft]);
+
+  function handleContextChange(value: string) {
+    setUserContext(value);
+    try {
+      window.localStorage.setItem(CONTEXT_STORAGE_KEY, value);
+    } catch {
+      // Ignore storage errors.
+    }
+  }
+
   if (!open) return null;
+
+  const filteredPlan: AiStackPlan | null = parsed?.ok
+    ? {
+        stacks: parsed.matchedStacks
+          .filter((s) => !disabledStacks.has(s.label))
+          .map((s) => ({
+            label: s.label,
+            files: s.matchedFiles.filter((f) => !removedFiles.has(`${s.label}::${f}`)),
+          }))
+          .filter((s) => s.files.length > 0),
+        drawer: parsed.drawerFiles,
+      }
+    : null;
+
+  const activeStackCount = filteredPlan?.stacks.length ?? 0;
+  const activeFileCount =
+    filteredPlan?.stacks.reduce((sum, s) => sum + s.files.length, 0) ?? 0;
 
   async function handleCopyPrompt() {
     try {
@@ -56,8 +98,10 @@ export function AiOrganizeModal({
   }
 
   function handleApply() {
-    if (!parsed?.ok || !parsed.plan) return;
-    onApplyPlan(parsed.plan);
+    if (!filteredPlan || (activeStackCount === 0 && (filteredPlan.drawer?.length ?? 0) === 0)) {
+      return;
+    }
+    onApplyPlan(filteredPlan);
     setJsonDraft("");
     onClose();
   }
@@ -91,10 +135,21 @@ export function AiOrganizeModal({
 
         <div className="ai-org-body">
           <p className="section-help">
-            Copies <strong>only filenames, file types, and ages</strong> (no file
-            contents) into a prompt for ChatGPT or Claude. Resulting Stacks are
-            100% virtual and undoable with Ctrl+Z.
+            Copies <strong>only filenames, types, and ages</strong> (no file
+            contents). Ambiguous files stay in your Drawer instead of being
+            guessed into catch-all stacks. Everything is undoable with Ctrl+Z.
           </p>
+
+          <div className="section-caption">
+            Optional context hint (dramatically improves grouping)
+          </div>
+          <input
+            type="text"
+            className="ui-field"
+            placeholder="e.g. Apt 3C at 80 Elizabeth, kids' fencing, work/POS system, 2025 taxes…"
+            value={userContext}
+            onChange={(e) => handleContextChange(e.target.value)}
+          />
 
           <div className="action-row">
             <button type="button" className="ui-btn" onClick={() => void handleCopyPrompt()}>
@@ -113,10 +168,12 @@ export function AiOrganizeModal({
             />
           )}
 
-          <div className="section-caption">2. Paste AI JSON response below</div>
+          <div className="section-caption">
+            2. Paste AI JSON response &amp; review before applying
+          </div>
           <textarea
             className="ui-field mono-textarea"
-            rows={6}
+            rows={5}
             placeholder='Paste the JSON returned by ChatGPT / Claude (markdown ```json fences are stripped automatically)…'
             value={jsonDraft}
             onChange={(e) => setJsonDraft(e.target.value)}
@@ -135,9 +192,9 @@ export function AiOrganizeModal({
               <div className="validation-box validation-ok">
                 <Check size={14} strokeWidth={1.7} />
                 <span>
-                  Ready to organize into {parsed.matchedStacks.length} stacks
+                  Will group {activeFileCount} files into {activeStackCount} stack(s)
                   {parsed.drawerFiles.length > 0
-                    ? ` (+ ${parsed.drawerFiles.length} kept in Drawer)`
+                    ? ` · ${parsed.drawerFiles.length} kept in Drawer`
                     : ""}
                 </span>
               </div>
@@ -154,24 +211,66 @@ export function AiOrganizeModal({
               )}
 
               <div className="ai-plan-list">
-                {parsed.matchedStacks.map((st, idx) => (
-                  <div key={st.label} className="ai-plan-row">
-                    <div className="ai-plan-head">
-                      <span
-                        className="tab-color-dot"
-                        style={{
-                          backgroundColor:
-                            stackPalette[idx % stackPalette.length] ?? "#3B6FD8",
-                        }}
-                      />
-                      <strong>{st.label}</strong>
-                      <span className="peek-ext-badge">{st.matchedFiles.length}</span>
+                {parsed.matchedStacks.map((st, idx) => {
+                  const enabled = !disabledStacks.has(st.label);
+                  const visibleFiles = st.matchedFiles.filter(
+                    (f) => !removedFiles.has(`${st.label}::${f}`)
+                  );
+                  return (
+                    <div
+                      key={st.label}
+                      className={`ai-plan-row${!enabled ? " is-muted-row" : ""}`}
+                    >
+                      <label className="ai-plan-head">
+                        <input
+                          type="checkbox"
+                          checked={enabled}
+                          onChange={() => {
+                            setDisabledStacks((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(st.label)) next.delete(st.label);
+                              else next.add(st.label);
+                              return next;
+                            });
+                          }}
+                        />
+                        <span
+                          className="tab-color-dot"
+                          style={{
+                            backgroundColor:
+                              stackPalette[idx % stackPalette.length] ?? "#3B6FD8",
+                          }}
+                        />
+                        <strong>{st.label}</strong>
+                        <span className="peek-ext-badge">{visibleFiles.length}</span>
+                      </label>
+                      {enabled && visibleFiles.length > 0 && (
+                        <div className="ai-plan-file-chips">
+                          {visibleFiles.map((fileName) => (
+                            <span key={fileName} className="ai-file-chip">
+                              <span>{fileName}</span>
+                              <button
+                                type="button"
+                                className="ai-file-chip-x"
+                                title={`Exclude ${fileName} from "${st.label}"`}
+                                aria-label={`Exclude ${fileName}`}
+                                onClick={() => {
+                                  setRemovedFiles((prev) => {
+                                    const next = new Set(prev);
+                                    next.add(`${st.label}::${fileName}`);
+                                    return next;
+                                  });
+                                }}
+                              >
+                                ×
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                    <div className="ai-plan-files">
-                      {st.matchedFiles.join(", ")}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -184,10 +283,10 @@ export function AiOrganizeModal({
           <button
             type="button"
             className="ui-btn ui-btn-primary"
-            disabled={!parsed?.ok}
+            disabled={!filteredPlan || (activeStackCount === 0 && (filteredPlan.drawer?.length ?? 0) === 0)}
             onClick={handleApply}
           >
-            Apply Virtual Stacks
+            Apply {activeStackCount} Stack{activeStackCount === 1 ? "" : "s"}
           </button>
         </div>
       </div>

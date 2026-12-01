@@ -735,6 +735,50 @@ export function addLooseCardToStack(
   return addLooseCardsToStack(meta, [cardId], stackId, relDx, relDy);
 }
 
+/** Merges sourceStackId cleanly into targetStackId (preserving all members and z-order). */
+export function mergeStacks(
+  meta: DeskMetadata,
+  sourceStackId: string,
+  targetStackId: string
+): DeskMetadata {
+  if (sourceStackId === targetStackId) return meta;
+  const source = meta.stacks.find((s) => s.id === sourceStackId);
+  const target = meta.stacks.find((s) => s.id === targetStackId);
+  if (!source || !target) return meta;
+
+  let maxZ = target.members.reduce((m, item) => Math.max(m, item.zIndex), 0);
+  const existingCount = target.members.length;
+  const sourceOrdered = [...source.members].sort((a, b) => a.zIndex - b.zIndex);
+
+  const appended: StackMemberLayout[] = sourceOrdered.map((m, i) => {
+    maxZ += 1;
+    const idx = existingCount + i;
+    return {
+      cardId: m.cardId,
+      dx: clamp(idx * 18, 0, 88),
+      dy: clamp(idx * 18, 0, 88),
+      zIndex: maxZ,
+      tabX: 32 + (idx % 6) * 136,
+      tabY: 72 + Math.floor(idx / 6) * 150,
+    };
+  });
+
+  return {
+    ...meta,
+    stacks: meta.stacks
+      .filter((s) => s.id !== sourceStackId)
+      .map((s) =>
+        s.id === targetStackId
+          ? {
+              ...s,
+              zIndex: getMaxDeskZ(meta) + 1,
+              members: [...s.members, ...appended],
+            }
+          : s
+      ),
+  };
+}
+
 /** Nudge a peeking card inside a focused Stack WITHOUT changing its layer zIndex. */
 export function nudgeStackMember(
   meta: DeskMetadata,

@@ -583,6 +583,13 @@
   user-select: text;
 }
 
+.note-inline-editor::placeholder,
+.note-placeholder {
+  color: var(--note-ink);
+  opacity: 0.45;
+  font-style: italic;
+}
+
 .shortcut-body {
   flex: 1;
   display: flex;
@@ -1612,7 +1619,11 @@
   background: var(--card-bg);
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-2);
+}
+
+.ai-plan-row.is-muted-row {
+  opacity: 0.55;
 }
 
 .ai-plan-head {
@@ -1620,10 +1631,37 @@
   align-items: center;
   gap: var(--space-2);
   font-size: var(--text-body);
+  cursor: pointer;
 }
 
-.ai-plan-files {
+.ai-plan-file-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.ai-file-chip {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
   font-size: var(--text-caption);
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.ai-file-chip-x {
+  border: none;
+  background: transparent;
   color: var(--muted);
-  line-height: 1.4;
+  cursor: pointer;
+  padding: 0;
+  font-size: var(--text-body);
+  line-height: 1;
+}
+
+.ai-file-chip-x:hover {
+  color: var(--danger);
 }

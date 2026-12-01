@@ -33,11 +33,17 @@ const SAMPLE_ENTRIES: FileEntry[] = [
 ];
 
 describe("AI Stack Organizer prompt & JSON validator", () => {
-  it("builds a filename-only prompt without leaking file contents", () => {
-    const prompt = buildAiOrganizePrompt(SAMPLE_ENTRIES, ["Work"]);
+  it("builds a conservative filename-only prompt with optional user context", () => {
+    const prompt = buildAiOrganizePrompt(
+      SAMPLE_ENTRIES,
+      ["Work"],
+      "Apt 3C at 80 Elizabeth, kids fencing"
+    );
     expect(prompt).toContain("80 ELIZABETH 3B&3C.pdf");
     expect(prompt).toContain("401k_est.xlsx");
     expect(prompt).toContain("- Work");
+    expect(prompt).toContain("Apt 3C at 80 Elizabeth, kids fencing");
+    expect(prompt).toContain("NEVER create vague catch-all stacks");
   });
 
   it("parses fenced AI JSON, matches case-insensitively, and flags unknown filenames", () => {

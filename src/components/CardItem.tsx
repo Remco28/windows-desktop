@@ -82,8 +82,13 @@ export function CardItem({
   useEffect(() => {
     if (editingNote && noteInputRef.current) {
       noteInputRef.current.focus();
-      const len = noteInputRef.current.value.length;
-      noteInputRef.current.setSelectionRange(len, len);
+      const val = noteInputRef.current.value.trim();
+      if (val === "Quick note…" || val === "New quick note…" || val === "Quick desk note…") {
+        noteInputRef.current.select();
+      } else {
+        const len = noteInputRef.current.value.length;
+        noteInputRef.current.setSelectionRange(len, len);
+      }
     }
   }, [editingNote]);
 
@@ -157,6 +162,7 @@ export function CardItem({
             <textarea
               ref={noteInputRef}
               className="note-inline-editor"
+              placeholder="Write a note…"
               value={noteDraft}
               onChange={(e) => setNoteDraft(e.target.value)}
               onBlur={() => onCommitNote?.(noteDraft)}
@@ -173,7 +179,13 @@ export function CardItem({
             />
           ) : (
             <div className="note-content">
-              {concealed ? "Note hidden" : entry.previewText}
+              {concealed ? (
+                "Note hidden"
+              ) : entry.previewText && entry.previewText.trim().length > 0 ? (
+                entry.previewText
+              ) : (
+                <span className="note-placeholder">Double-click to write…</span>
+              )}
             </div>
           )}
         </>

@@ -72,6 +72,7 @@ import {
   getStackFootprint,
   getZPositionBounds,
   groupLooseCardsIntoStack,
+  mergeStacks,
   moveLooseCard,
   moveLooseCardsBatch,
   moveStack,
@@ -988,22 +989,29 @@ export function App() {
       const canvasEl = canvasRef.current;
       if (!canvasEl) return;
       const cRect = canvasEl.getBoundingClientRect();
-      const centerX = cRect.left + lastLeadPx.x + leadInit.w / 2;
-      const centerY = cRect.top + lastLeadPx.y + leadInit.h / 2;
+      const dragLeft = cRect.left + lastLeadPx.x;
+      const dragTop = cRect.top + lastLeadPx.y;
+      const dragRight = dragLeft + leadInit.w;
+      const dragBottom = dragTop + leadInit.h;
+      const dragArea = Math.max(1, leadInit.w * leadInit.h);
 
-      // 1. Check existing Stacks (immediate drop target for single OR multi-selection!)
+      function overlapRatio(r: DOMRect): number {
+        const ox = Math.max(0, Math.min(dragRight, r.right) - Math.max(dragLeft, r.left));
+        const oy = Math.max(0, Math.min(dragBottom, r.bottom) - Math.max(dragTop, r.top));
+        const denom = Math.max(1, Math.min(dragArea, r.width * r.height));
+        return (ox * oy) / denom;
+      }
+
+      // 1. Check existing Stacks (immediate drop target when >= 20% overlap!)
       let hitStackId: string | null = null;
+      let bestStackOverlap = 0.2;
       const stackEls = canvasEl.querySelectorAll<HTMLElement>("[data-stack-id]");
       for (const sEl of stackEls) {
         const r = sEl.getBoundingClientRect();
-        if (
-          centerX >= r.left - 12 &&
-          centerX <= r.right + 12 &&
-          centerY >= r.top - 12 &&
-          centerY <= r.bottom + 12
-        ) {
+        const ratio = overlapRatio(r);
+        if (ratio >= bestStackOverlap) {
+          bestStackOverlap = ratio;
           hitStackId = sEl.dataset.stackId ?? null;
-          break;
         }
       }
 
@@ -1016,24 +1024,26 @@ export function App() {
         return;
       }
 
-      // 2. For single-card drag, check other loose cards for ~380ms hover-hold grouping
+      // 2. For single-card drag, check other loose cards with generous >= 20% overlap & 220ms hover-hold
       if (activeIds.length === 1) {
         let hitCardId: string | null = null;
+        let bestCardScore = 0;
         const cardEls = canvasEl.querySelectorAll<HTMLElement>(
           ".desk-canvas > [data-card-id]"
         );
+        const curCards = historyRef.current?.present.cards ?? {};
         for (const otherEl of cardEls) {
           const otherId = otherEl.dataset.cardId;
           if (!otherId || otherId === entry.id) continue;
           const r = otherEl.getBoundingClientRect();
-          if (
-            centerX >= r.left &&
-            centerX <= r.right &&
-            centerY >= r.top &&
-            centerY <= r.bottom
-          ) {
-            hitCardId = otherId;
-            break;
+          const ratio = overlapRatio(r);
+          if (ratio >= 0.2) {
+            const zBoost = (curCards[otherId]?.zIndex ?? 0) * 0.0001;
+            const score = ratio + zBoost;
+            if (score > bestCardScore) {
+              bestCardScore = score;
+              hitCardId = otherId;
+            }
           }
         }
 
@@ -1044,7 +1054,7 @@ export function App() {
             hoverTimer = window.setTimeout(() => {
               readyMergeId = hitCardId;
               setMergeReadyCardId(hitCardId);
-            }, 380);
+            }, 220);
           }
           return;
         }
@@ -1064,6 +1074,9 @@ export function App() {
 
       if (!moved) {
         if (lifted !== startMeta) persist(lifted);
+        if (entry.kind === "note" && !(entry.previewText && entry.previewText.trim())) {
+          setEditingNoteCardId(entry.id);
+        }
         return;
       }
 
@@ -1174,6 +1187,7 @@ export function App() {
     const startX = e.clientX;
     const startY = e.clientY;
     let moved = false;
+    let mergeTargetStackId: string | null = null;
 
     const lifted = bringStackToFront(startMeta, stack.id);
     if (lifted !== startMeta) previewMetadata(() => lifted);
@@ -1192,12 +1206,45 @@ export function App() {
       const nextPxY = clamp(origPx.y + dy, 40, Math.max(40, vp.height - fp.height - 12));
       const nextNorm = stackPxToNorm(nextPxX, nextPxY, stack, vp, curDims);
       previewMetadata((prev) => moveStack(prev, stack.id, nextNorm.x, nextNorm.y));
+
+      // Allow dragging one Stack onto another Stack to merge them cleanly
+      const canvasEl = canvasRef.current;
+      if (!canvasEl) return;
+      const cRect = canvasEl.getBoundingClientRect();
+      const sLeft = cRect.left + nextPxX;
+      const sTop = cRect.top + nextPxY;
+      const sRight = sLeft + fp.width;
+      const sBottom = sTop + fp.height;
+      const sArea = Math.max(1, fp.width * fp.height);
+
+      let foundTarget: string | null = null;
+      let bestRatio = 0.25;
+      const stackEls = canvasEl.querySelectorAll<HTMLElement>("[data-stack-id]");
+      for (const otherEl of stackEls) {
+        const otherId = otherEl.dataset.stackId;
+        if (!otherId || otherId === stack.id) continue;
+        const r = otherEl.getBoundingClientRect();
+        const ox = Math.max(0, Math.min(sRight, r.right) - Math.max(sLeft, r.left));
+        const oy = Math.max(0, Math.min(sBottom, r.bottom) - Math.max(sTop, r.top));
+        const ratio = (ox * oy) / Math.max(1, Math.min(sArea, r.width * r.height));
+        if (ratio >= bestRatio) {
+          bestRatio = ratio;
+          foundTarget = otherId;
+        }
+      }
+      if (mergeTargetStackId !== foundTarget) {
+        mergeTargetStackId = foundTarget;
+        setDropTargetStackId(foundTarget);
+      }
     }
 
     function onUp() {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       setDraggingStackId(null);
+      const finalMergeTarget = mergeTargetStackId;
+      mergeTargetStackId = null;
+      setDropTargetStackId(null);
 
       if (!moved) {
         setFocusedStackId(stack.id);
@@ -1205,6 +1252,21 @@ export function App() {
         setSelectedCardId(topMember?.cardId ?? null);
         if (lifted !== startMeta) persist(lifted);
         return;
+      }
+
+      if (finalMergeTarget) {
+        const targetStack = startMeta.stacks.find((s) => s.id === finalMergeTarget);
+        if (targetStack) {
+          const merged = mergeStacks(startMeta, stack.id, finalMergeTarget);
+          closeStackTab(stack.id);
+          setHistory((prev) =>
+            prev ? pushMetadata({ ...prev, present: startMeta }, merged) : prev
+          );
+          persist(merged);
+          setFocusedStackId(finalMergeTarget);
+          notify(`Merged "${stack.label}" into "${targetStack.label}"`);
+          return;
+        }
       }
 
       const currentMeta = historyRef.current?.present;
@@ -1484,7 +1546,7 @@ export function App() {
 
   async function handleAddNote() {
     if (!deskInfo) return;
-    const note = await backend.createNote(deskInfo.deskId, "Quick note…");
+    const note = await backend.createNote(deskInfo.deskId, "");
     setEntries((prev) => [...prev, note]);
 
     if (activeStackTab) {

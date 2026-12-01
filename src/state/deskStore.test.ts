@@ -22,6 +22,7 @@ import {
   getReadingOrderRange,
   getZPositionBounds,
   groupLooseCardsIntoStack,
+  mergeStacks,
   moveLooseCardsBatch,
   moveStackMemberInTab,
   normToCardPx,
@@ -163,6 +164,16 @@ describe("deskStore normalized layout, ultrawide, and multi-select operations", 
     expect(added.cards.a).toBeUndefined();
     expect(added.cards.b).toBeUndefined();
     expect(added.stacks[0].members).toHaveLength(5);
+
+    const { metadata: withSecondStack, stackId: st2 } = groupLooseCardsIntoStack(
+      added,
+      ["c", "d"],
+      { color: "#3D8B68" }
+    );
+    expect(withSecondStack.stacks).toHaveLength(2);
+    const merged = mergeStacks(withSecondStack, st2, "st-1");
+    expect(merged.stacks).toHaveLength(1);
+    expect(merged.stacks[0].members).toHaveLength(7);
   });
 
   it("computes reading-order range for Shift+Click multi-select", () => {
