@@ -7,27 +7,25 @@ import {
   type DeskTheme,
 } from "../theme/schema";
 
-interface ThemePopoverProps {
-  open: boolean;
+export interface ThemePickerBodyProps {
+  active: boolean;
   themes: DeskTheme[];
   activeThemeId: string;
   onSelectTheme: (themeId: string) => void;
   onImportTheme: (theme: DeskTheme) => void;
   onDeleteCustomTheme: (themeId: string) => void;
-  onClose: () => void;
   onNotify: (message: string) => void;
 }
 
-export function ThemePopover({
-  open,
+export function ThemePickerBody({
+  active,
   themes,
   activeThemeId,
   onSelectTheme,
   onImportTheme,
   onDeleteCustomTheme,
-  onClose,
   onNotify,
-}: ThemePopoverProps) {
+}: ThemePickerBodyProps) {
   const [importOpen, setImportOpen] = useState(false);
   const [jsonDraft, setJsonDraft] = useState("");
   const [promptFallback, setPromptFallback] = useState(false);
@@ -44,16 +42,14 @@ export function ThemePopover({
 
   // Live preview valid pasted JSON; revert cleanly if cleared or closed.
   useEffect(() => {
-    if (open && importOpen && validation?.ok && validation.theme) {
+    if (active && importOpen && validation?.ok && validation.theme) {
       applyThemeToDocument(validation.theme);
       return;
     }
     if (activeTheme) {
       applyThemeToDocument(activeTheme);
     }
-  }, [open, importOpen, validation, activeTheme]);
-
-  if (!open) return null;
+  }, [active, importOpen, validation, activeTheme]);
 
   async function handleCopyAiPrompt() {
     const promptText = buildAiThemePrompt();
@@ -89,27 +85,7 @@ export function ThemePopover({
   }
 
   return (
-    <div
-      className="popover-panel theme-popover"
-      role="dialog"
-      aria-label="Desk Theme"
-      onPointerDown={(e) => e.stopPropagation()}
-    >
-      <div className="popover-header">
-        <span className="popover-title">Desk Theme</span>
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label="Close theme panel"
-          onClick={() => {
-            handleCancelImport();
-            onClose();
-          }}
-        >
-          <X size={16} strokeWidth={1.65} />
-        </button>
-      </div>
-
+    <>
       <div className="theme-grid">
         {themes.map((theme) => {
           const selected = theme.id === activeThemeId;
@@ -246,6 +222,61 @@ export function ThemePopover({
           </div>
         )}
       </div>
+    </>
+  );
+}
+
+interface ThemePopoverProps {
+  open: boolean;
+  themes: DeskTheme[];
+  activeThemeId: string;
+  onSelectTheme: (themeId: string) => void;
+  onImportTheme: (theme: DeskTheme) => void;
+  onDeleteCustomTheme: (themeId: string) => void;
+  onClose: () => void;
+  onNotify: (message: string) => void;
+}
+
+export function ThemePopover({
+  open,
+  themes,
+  activeThemeId,
+  onSelectTheme,
+  onImportTheme,
+  onDeleteCustomTheme,
+  onClose,
+  onNotify,
+}: ThemePopoverProps) {
+  if (!open) return null;
+
+  return (
+    <div
+      className="popover-panel theme-popover"
+      role="dialog"
+      aria-label="Desk Theme"
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <div className="popover-header">
+        <span className="popover-title">Desk Theme</span>
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="Close theme panel"
+          onClick={onClose}
+        >
+          <X size={16} strokeWidth={1.65} />
+        </button>
+      </div>
+
+      <ThemePickerBody
+        active={open}
+        themes={themes}
+        activeThemeId={activeThemeId}
+        onSelectTheme={onSelectTheme}
+        onImportTheme={onImportTheme}
+        onDeleteCustomTheme={onDeleteCustomTheme}
+        onNotify={onNotify}
+      />
     </div>
   );
 }

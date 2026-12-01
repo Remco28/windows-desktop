@@ -149,6 +149,57 @@
   flex-shrink: 0;
 }
 
+.topbar-primary-group,
+.topbar-utility-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.ui-btn.ui-btn-workspace {
+  background: var(--card-bg);
+  border-color: var(--border);
+  box-shadow: var(--card-shadow);
+  color: var(--ink);
+  font-weight: var(--weight-semibold);
+}
+
+.ui-btn.ui-btn-workspace:hover:not(:disabled) {
+  background: var(--surface);
+  border-color: var(--accent);
+}
+
+.ui-btn.ui-btn-workspace.ui-btn-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.ui-btn.ui-btn-quiet {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+  font-weight: var(--weight-regular);
+  padding: 0 var(--space-2);
+}
+
+.ui-btn.ui-btn-quiet:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border);
+  color: var(--ink);
+}
+
+.ui-btn.ui-btn-quiet.ui-btn-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.ui-btn.ui-btn-icon {
+  width: var(--control-height);
+  padding: 0;
+}
+
 .count-pill {
   font-size: var(--text-caption);
   font-weight: var(--weight-semibold);
@@ -705,10 +756,54 @@
   border-radius: var(--radius-md);
   box-shadow: var(--card-shadow-lift);
   padding: var(--space-4);
-  z-index: 600;
+  z-index: 700;
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+}
+
+.settings-popover {
+  width: 360px;
+  max-height: calc(100% - var(--space-4));
+  overflow-y: auto;
+}
+
+.settings-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--chrome-bg);
+  border: 1px solid var(--border);
+}
+
+.settings-tab-btn {
+  height: var(--control-height);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  cursor: pointer;
+  transition: background var(--duration-short) ease, color var(--duration-short) ease, border-color var(--duration-short) ease;
+}
+
+.settings-tab-btn:hover {
+  color: var(--ink);
+}
+
+.settings-tab-btn.is-active {
+  background: var(--card-bg);
+  border-color: var(--border);
+  color: var(--ink);
+  box-shadow: var(--card-shadow);
 }
 
 .popover-header {
@@ -1244,7 +1339,7 @@
   border-left: 1px solid var(--border);
   box-shadow: var(--card-shadow-lift);
   padding: var(--space-4);
-  z-index: 620;
+  z-index: 700;
   display: flex;
   flex-direction: column;
   gap: var(--space-3);

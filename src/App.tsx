@@ -18,7 +18,6 @@ import {
   Inbox,
   Layers,
   Monitor,
-  Palette,
   Plus,
   Settings,
   Undo2,
@@ -46,7 +45,6 @@ import { PeekModal } from "./components/PeekModal";
 import { SettingsPopover } from "./components/SettingsPopover";
 import { SnoozePickerModal, SnoozedDrawer } from "./components/SnoozePopover";
 import { StackGroup } from "./components/StackGroup";
-import { ThemePopover } from "./components/ThemePopover";
 import { TriageModal } from "./components/TriageModal";
 import {
   getCachedPdfThumbnail,
@@ -59,6 +57,7 @@ import {
   addLooseCardsToStack,
   applyAiStackPlan,
   arrangeLooseCardsCleanly,
+  arrangeStackTabGrid,
   bringLooseCardToFront,
   bringLooseCardsToFront,
   bringStackToFront,
@@ -67,6 +66,7 @@ import {
   createHistory,
   createStackFromDrawerCard,
   detachStackMember,
+  detachStackMembers,
   detectAndRecoverClutteredPileup,
   ensureNormalizedMetadata,
   findCardStack,
@@ -74,6 +74,7 @@ import {
   getDrawerIds,
   getMaxDeskZ,
   getReadingOrderRange,
+  getTabReadingOrderRange,
   getStackFootprint,
   getZPositionBounds,
   groupLooseCardsIntoStack,
@@ -82,6 +83,7 @@ import {
   moveLooseCardsBatch,
   moveStack,
   moveStackMemberInTab,
+  moveStackMembersBatchInTab,
   normToCardPx,
   normToStackPx,
   nudgeStackMember,
@@ -180,7 +182,6 @@ export function App() {
   settingsRef.current = settings;
   const [pdfThumbMap, setPdfThumbMap] = useState<Record<string, string>>({});
 
-  const [themeOpen, setThemeOpen] = useState(false);
   const [snoozedOpen, setSnoozedOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -713,12 +714,20 @@ export function App() {
         return;
       }
 
-      if (mod && e.key.toLowerCase() === "a" && activeTab === "desk" && metadata) {
+      if (mod && e.key.toLowerCase() === "a" && metadata) {
         e.preventDefault();
-        const allLooseIds = Object.keys(metadata.cards);
-        setFocusedStackId(null);
-        setSelectedCardId(null);
-        setSelectedMulti(new Set(allLooseIds));
+        if (activeTab === "desk") {
+          const allLooseIds = Object.keys(metadata.cards);
+          setFocusedStackId(null);
+          setSelectedCardId(null);
+          setSelectedMulti(new Set(allLooseIds));
+        } else {
+          const tabStack = metadata.stacks.find((s) => s.id === activeTab);
+          if (tabStack) {
+            setSelectedCardId(null);
+            setSelectedMulti(new Set(tabStack.members.map((m) => m.cardId)));
+          }
+        }
         return;
       }
 
@@ -765,8 +774,7 @@ export function App() {
         else if (peekCardId) setPeekCardId(null);
         else if (snoozePickerStackId) setSnoozePickerStackId(null);
         else if (contextMenu) setContextMenu(null);
-        else if (themeOpen || snoozedOpen || settingsOpen || drawerOpen || cabinetsOpen) {
-          setThemeOpen(false);
+        else if (snoozedOpen || settingsOpen || drawerOpen || cabinetsOpen) {
           setSnoozedOpen(false);
           setSettingsOpen(false);
           setDrawerOpen(false);
@@ -814,7 +822,6 @@ export function App() {
     settingsOpen,
     snoozePickerStackId,
     snoozedOpen,
-    themeOpen,
     triageOpen,
   ]);
 
@@ -1204,13 +1211,49 @@ export function App() {
     }
   }
 
-  function hitTestCabinet(clientX: number, clientY: number): string | null {
+  async function handleTrashCards(targets: FileEntry[]) {
+    if (targets.length === 0) return;
+    if (targets.length === 1) {
+      await handleTrashCard(targets[0]);
+      return;
+    }
+    const trashedIds: string[] = [];
+    for (const item of targets) {
+      try {
+        await backend.trashEntry(item);
+        trashedIds.push(item.id);
+      } catch {
+        // Continue trashing remaining items
+      }
+    }
+    if (trashedIds.length === 0) return;
+    const trashedSet = new Set(trashedIds);
+    setEntries((prev) => prev.filter((e) => !trashedSet.has(e.id)));
+    commitMetadata((m) =>
+      removeCardsFromDesk(m, trashedIds, viewportRef.current, dimsRef.current)
+    );
+    if (selectedCardId && trashedSet.has(selectedCardId)) setSelectedCardId(null);
+    setSelectedMulti((prev) => {
+      const next = new Set(prev);
+      for (const id of trashedIds) next.delete(id);
+      return next;
+    });
+    if (peekCardId && trashedSet.has(peekCardId)) setPeekCardId(null);
+    notify(`Moved ${trashedIds.length} items to Recycle Bin`);
+  }
+
+  function hitTestCabinet(
+    clientX: number,
+    clientY: number,
+    dragRect?: { left: number; top: number; right: number; bottom: number } | null
+  ): string | null {
     const canvasEl = canvasRef.current;
     if (!canvasEl || settingsRef.current.pinnedCabinets.length === 0) return null;
     const tiles = canvasEl.querySelectorAll<HTMLElement>("[data-cabinet-id]");
+
+    // 1. Direct pointer hit always wins cleanly
     for (const el of tiles) {
       const r = el.getBoundingClientRect();
-      // Slightly generous vertical hit area (+14px above) so hovering the label tab triggers effortlessly
       if (
         clientX >= r.left - 4 &&
         clientX <= r.right + 4 &&
@@ -1220,6 +1263,39 @@ export function App() {
         return el.dataset.cabinetId ?? null;
       }
     }
+
+    // 2. Edge-contact hit: the instant the lowest/outer edge of a dragged Stack or Card
+    // touches a Filing Cabinet (including its top label tab), light it up immediately!
+    if (dragRect) {
+      let bestId: string | null = null;
+      let bestOverlapX = 0;
+      let bestCenterDist = Number.POSITIVE_INFINITY;
+      const dragCenterX = (dragRect.left + dragRect.right) / 2;
+
+      for (const el of tiles) {
+        const r = el.getBoundingClientRect();
+        const cabTop = r.top - 10;
+        const cabBottom = r.bottom + 8;
+        const overlapX =
+          Math.min(dragRect.right, r.right + 2) - Math.max(dragRect.left, r.left - 2);
+        const overlapY =
+          Math.min(dragRect.bottom, cabBottom) - Math.max(dragRect.top, cabTop);
+        if (overlapX > 0 && overlapY > 0) {
+          const cabCenterX = (r.left + r.right) / 2;
+          const dist = Math.abs(dragCenterX - cabCenterX);
+          if (
+            overlapX > bestOverlapX ||
+            (overlapX === bestOverlapX && dist < bestCenterDist)
+          ) {
+            bestOverlapX = overlapX;
+            bestCenterDist = dist;
+            bestId = el.dataset.cabinetId ?? null;
+          }
+        }
+      }
+      if (bestId) return bestId;
+    }
+
     return null;
   }
 
@@ -1275,7 +1351,6 @@ export function App() {
     if (e.button !== 0 || !historyRef.current) return;
     e.stopPropagation();
     setContextMenu(null);
-    setThemeOpen(false);
     setSnoozedOpen(false);
     setSettingsOpen(false);
     setCabinetsOpen(false);
@@ -1382,6 +1457,10 @@ export function App() {
 
       const curVp = viewportRef.current;
       const batchNorm: Record<string, { x: number; y: number }> = {};
+      let minPxX = Number.POSITIVE_INFINITY;
+      let minPxY = Number.POSITIVE_INFINITY;
+      let maxPxX = Number.NEGATIVE_INFINITY;
+      let maxPxY = Number.NEGATIVE_INFINITY;
       for (const id of activeIds) {
         const init = initialPx[id];
         if (!init) continue;
@@ -1390,6 +1469,10 @@ export function App() {
         if (id === entry.id) {
           lastLeadPx = { x: nextPxX, y: nextPxY };
         }
+        minPxX = Math.min(minPxX, nextPxX);
+        minPxY = Math.min(minPxY, nextPxY);
+        maxPxX = Math.max(maxPxX, nextPxX + init.w);
+        maxPxY = Math.max(maxPxY, nextPxY + init.h);
         batchNorm[id] = cardPxToNorm(nextPxX, nextPxY, curVp, init.w, init.h);
       }
 
@@ -1400,8 +1483,21 @@ export function App() {
         previewMetadata((prev) => moveLooseCardsBatch(prev, batchNorm));
       }
 
-      // 0. Check auto-reveal Filing Cabinets FIRST so dropping into a cabinet never triggers card/stack merge
-      const hitCabId = hitTestCabinet(ev.clientX, ev.clientY);
+      const canvasEl = canvasRef.current;
+      if (!canvasEl) return;
+      const cRect = canvasEl.getBoundingClientRect();
+      const groupDragRect =
+        minPxX < maxPxX
+          ? {
+              left: cRect.left + minPxX,
+              top: cRect.top + minPxY,
+              right: cRect.left + maxPxX,
+              bottom: cRect.top + maxPxY,
+            }
+          : null;
+
+      // 0. Check auto-reveal Filing Cabinets FIRST (pointer OR card edge contact)
+      const hitCabId = hitTestCabinet(ev.clientX, ev.clientY, groupDragRect);
       if (hitCabId) {
         if (hoveredCabinetId !== hitCabId) {
           clearHoverState();
@@ -1415,9 +1511,6 @@ export function App() {
         setActiveCabinetId(null);
       }
 
-      const canvasEl = canvasRef.current;
-      if (!canvasEl) return;
-      const cRect = canvasEl.getBoundingClientRect();
       const dragLeft = cRect.left + lastLeadPx.x;
       const dragTop = cRect.top + lastLeadPx.y;
       const dragRight = dragLeft + leadInit.w;
@@ -1619,7 +1712,6 @@ export function App() {
     if (e.button !== 0 || !historyRef.current) return;
     e.stopPropagation();
     setContextMenu(null);
-    setThemeOpen(false);
     setSnoozedOpen(false);
     setSettingsOpen(false);
     setCabinetsOpen(false);
@@ -1657,8 +1749,21 @@ export function App() {
       const nextNorm = stackPxToNorm(nextPxX, nextPxY, stack, vp, curDims);
       previewMetadata((prev) => moveStack(prev, stack.id, nextNorm.x, nextNorm.y));
 
-      // Check auto-reveal Filing Cabinets FIRST
-      const hitCabId = hitTestCabinet(ev.clientX, ev.clientY);
+      const canvasEl = canvasRef.current;
+      if (!canvasEl) return;
+      const cRect = canvasEl.getBoundingClientRect();
+      const sLeft = cRect.left + nextPxX;
+      const sTop = cRect.top + nextPxY;
+      const sRight = sLeft + fp.width;
+      const sBottom = sTop + fp.height;
+
+      // Check auto-reveal Filing Cabinets FIRST — activates as soon as the lowest part of the Stack touches a Cabinet!
+      const hitCabId = hitTestCabinet(ev.clientX, ev.clientY, {
+        left: sLeft,
+        top: sTop,
+        right: sRight,
+        bottom: sBottom,
+      });
       if (hitCabId) {
         if (mergeTargetStackId) {
           mergeTargetStackId = null;
@@ -1676,13 +1781,6 @@ export function App() {
       }
 
       // Allow dragging one Stack onto another Stack to merge them cleanly
-      const canvasEl = canvasRef.current;
-      if (!canvasEl) return;
-      const cRect = canvasEl.getBoundingClientRect();
-      const sLeft = cRect.left + nextPxX;
-      const sTop = cRect.top + nextPxY;
-      const sRight = sLeft + fp.width;
-      const sBottom = sTop + fp.height;
       const sArea = Math.max(1, fp.width * fp.height);
 
       let foundTarget: string | null = null;
@@ -1777,7 +1875,6 @@ export function App() {
 
     e.stopPropagation();
     setContextMenu(null);
-    setThemeOpen(false);
     setSnoozedOpen(false);
     setSettingsOpen(false);
     setCabinetsOpen(false);
@@ -1808,7 +1905,24 @@ export function App() {
       lastDx = origDx + dx;
       lastDy = origDy + dy;
 
-      const hitCabId = hitTestCabinet(ev.clientX, ev.clientY);
+      const canvasEl = canvasRef.current;
+      const curDims = dimsRef.current;
+      const stPx = normToStackPx(stack, viewportRef.current, curDims);
+      const memberRect = canvasEl
+        ? (() => {
+            const cRect = canvasEl.getBoundingClientRect();
+            const left = cRect.left + stPx.x + lastDx;
+            const top = cRect.top + stPx.y + lastDy;
+            return {
+              left,
+              top,
+              right: left + curDims.width,
+              bottom: top + curDims.height,
+            };
+          })()
+        : null;
+
+      const hitCabId = hitTestCabinet(ev.clientX, ev.clientY, memberRect);
       if (hitCabId !== hoveredCabinetId) {
         hoveredCabinetId = hitCabId;
         setActiveCabinetId(hitCabId);
@@ -1901,41 +2015,157 @@ export function App() {
     if (e.button !== 0 || !historyRef.current) return;
     e.stopPropagation();
     setContextMenu(null);
-    setThemeOpen(false);
     setSnoozedOpen(false);
     setSettingsOpen(false);
-    setSelectedCardId(member.cardId);
+    setCabinetsOpen(false);
+    setRenamingCardId(null);
 
     const startMeta = historyRef.current.present;
-    const origX = member.tabX;
-    const origY = member.tabY;
+
+    // Ctrl+Click toggles membership in multi-selection inside the Stack Tab
+    if (e.ctrlKey || e.metaKey) {
+      const nextSet = new Set(selectedMulti);
+      if (selectedCardId && stack.members.some((m) => m.cardId === selectedCardId)) {
+        nextSet.add(selectedCardId);
+      }
+      if (nextSet.has(member.cardId)) {
+        nextSet.delete(member.cardId);
+      } else {
+        nextSet.add(member.cardId);
+      }
+      selectionAnchorRef.current = member.cardId;
+      setSelectedMulti(nextSet);
+      setSelectedCardId(nextSet.size === 1 ? Array.from(nextSet)[0] : null);
+      return;
+    }
+
+    // Shift+Click selects a visual reading-order range inside the Stack Tab
+    if (e.shiftKey) {
+      const anchor = selectionAnchorRef.current ?? selectedCardId ?? member.cardId;
+      const range = getTabReadingOrderRange(stack, anchor, member.cardId);
+      setSelectedMulti(new Set(range));
+      setSelectedCardId(range.length === 1 ? range[0] : null);
+      return;
+    }
+
+    const isDraggingGroup = selectedMulti.size >= 2 && selectedMulti.has(member.cardId);
+    const activeIds = isDraggingGroup
+      ? Array.from(selectedMulti).filter((id) => stack.members.some((m) => m.cardId === id))
+      : [member.cardId];
+
+    if (!isDraggingGroup) {
+      selectionAnchorRef.current = member.cardId;
+      setSelectedCardId(member.cardId);
+      setSelectedMulti(new Set());
+    }
+
+    const initialTabPos: Record<string, { x: number; y: number; w: number; h: number }> = {};
+    for (const id of activeIds) {
+      const m = stack.members.find((item) => item.cardId === id);
+      const itemEntry = entryMap.get(id);
+      if (!m || !itemEntry) continue;
+      const cd = cardDimensionsFor(itemEntry);
+      initialTabPos[id] = { x: m.tabX, y: m.tabY, w: cd.width, h: cd.height };
+    }
+
     const startX = e.clientX;
     const startY = e.clientY;
-    const cardW = e.currentTarget.offsetWidth;
-    const cardH = e.currentTarget.offsetHeight;
     let moved = false;
+    let hoveredCabinetId: string | null = null;
 
     function onMove(ev: PointerEvent) {
       const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
       if (!moved && Math.hypot(dx, dy) > 3) {
         moved = true;
-        setDraggingCardIds(new Set([member.cardId]));
+        setDraggingCardIds(new Set(activeIds));
       }
       if (!moved) return;
+
+      setDragModifiers({ ctrl: ev.ctrlKey || ev.metaKey, shift: ev.shiftKey });
+
       const vp = viewportRef.current;
-      const nextX = clamp(origX + dx, 12, Math.max(12, vp.width - cardW - 12));
-      const nextY = clamp(origY + dy, 64, Math.max(64, vp.height - cardH - 12));
-      previewMetadata((prev) =>
-        moveStackMemberInTab(prev, stack.id, member.cardId, nextX, nextY)
-      );
+      const updates: Record<string, { tabX: number; tabY: number }> = {};
+      let minX = Number.POSITIVE_INFINITY;
+      let minY = Number.POSITIVE_INFINITY;
+      let maxX = Number.NEGATIVE_INFINITY;
+      let maxY = Number.NEGATIVE_INFINITY;
+
+      for (const id of activeIds) {
+        const init = initialTabPos[id];
+        if (!init) continue;
+        const nextX = clamp(init.x + dx, 12, Math.max(12, vp.width - init.w - 12));
+        const nextY = clamp(init.y + dy, 64, Math.max(64, vp.height - init.h - 12));
+        updates[id] = { tabX: nextX, tabY: nextY };
+        minX = Math.min(minX, nextX);
+        minY = Math.min(minY, nextY);
+        maxX = Math.max(maxX, nextX + init.w);
+        maxY = Math.max(maxY, nextY + init.h);
+      }
+
+      if (activeIds.length === 1) {
+        const one = updates[member.cardId];
+        if (one) {
+          previewMetadata((prev) =>
+            moveStackMemberInTab(prev, stack.id, member.cardId, one.tabX, one.tabY)
+          );
+        }
+      } else {
+        previewMetadata((prev) => moveStackMembersBatchInTab(prev, stack.id, updates));
+      }
+
+      // Auto-reveal Filing Cabinet hit-test (pointer OR dragged card edge contact)
+      const canvasEl = canvasRef.current;
+      const dragRect =
+        canvasEl && minX < maxX
+          ? (() => {
+              const cRect = canvasEl.getBoundingClientRect();
+              return {
+                left: cRect.left + minX,
+                top: cRect.top + minY,
+                right: cRect.left + maxX,
+                bottom: cRect.top + maxY,
+              };
+            })()
+          : null;
+      const hitCabId = hitTestCabinet(ev.clientX, ev.clientY, dragRect);
+      if (hitCabId !== hoveredCabinetId) {
+        hoveredCabinetId = hitCabId;
+        setActiveCabinetId(hitCabId);
+      }
     }
 
-    function onUp() {
+    function onUp(ev: PointerEvent) {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      const finalCabinetId = hoveredCabinetId;
+      hoveredCabinetId = null;
+      setActiveCabinetId(null);
       setDraggingCardIds(new Set());
       if (!moved) return;
+
+      // Dropped single or multi-selected Stack Tab cards into a Pinned Filing Cabinet
+      if (finalCabinetId) {
+        const cabinet = settingsRef.current.pinnedCabinets.find((c) => c.id === finalCabinetId);
+        previewMetadata(() => startMeta);
+        if (cabinet) {
+          const targetEntries = activeIds
+            .map((id) => entryMap.get(id))
+            .filter((item): item is FileEntry => Boolean(item));
+          const mode: "move" | "copy" = ev.ctrlKey || ev.metaKey ? "copy" : "move";
+          const allMoved =
+            mode === "move" && activeIds.length >= stack.members.length - 1;
+          void handleTransferEntries(
+            targetEntries,
+            cabinet.path,
+            mode,
+            null,
+            allMoved ? stack.id : null
+          );
+        }
+        return;
+      }
+
       const currentMeta = historyRef.current?.present;
       if (!currentMeta) return;
       setHistory((prev) =>
@@ -1953,7 +2183,6 @@ export function App() {
     if (e.target !== canvasRef.current) return;
 
     setContextMenu(null);
-    setThemeOpen(false);
     setSnoozedOpen(false);
     setSettingsOpen(false);
     setCabinetsOpen(false);
@@ -1966,14 +2195,13 @@ export function App() {
       setSelectedMulti(new Set());
     }
 
-    if (activeTab !== "desk") return;
-
     const canvasEl = canvasRef.current;
     if (!canvasEl) return;
     const cRect = canvasEl.getBoundingClientRect();
     const startX = e.clientX - cRect.left;
     const startY = e.clientY - cRect.top;
     const baseSelection = e.ctrlKey || e.metaKey ? new Set(selectedMulti) : new Set<string>();
+    const activeTabSnapshot = activeStackTab;
     let activeLasso = false;
 
     function onMove(ev: PointerEvent) {
@@ -1996,20 +2224,42 @@ export function App() {
       if (!currentMeta) return;
       const vp = viewportRef.current;
       const hits = new Set(baseSelection);
-      for (const entry of looseEntries) {
-        const l = currentMeta.cards[entry.id];
-        if (!l) continue;
-        const cd = cardDimensionsFor(entry);
-        const px = normToCardPx(l.x, l.y, vp, cd.width, cd.height);
-        const cx = px.x + cd.width / 2;
-        const cy = px.y + cd.height / 2;
-        if (
-          cx >= rect.x &&
-          cx <= rect.x + rect.width &&
-          cy >= rect.y &&
-          cy <= rect.y + rect.height
-        ) {
-          hits.add(entry.id);
+
+      if (activeTabSnapshot) {
+        const liveStack = currentMeta.stacks.find((s) => s.id === activeTabSnapshot.id);
+        if (liveStack) {
+          for (const member of liveStack.members) {
+            const entry = entryMap.get(member.cardId);
+            if (!entry) continue;
+            const cd = cardDimensionsFor(entry);
+            const cx = member.tabX + cd.width / 2;
+            const cy = member.tabY + cd.height / 2;
+            if (
+              cx >= rect.x &&
+              cx <= rect.x + rect.width &&
+              cy >= rect.y &&
+              cy <= rect.y + rect.height
+            ) {
+              hits.add(member.cardId);
+            }
+          }
+        }
+      } else {
+        for (const entry of looseEntries) {
+          const l = currentMeta.cards[entry.id];
+          if (!l) continue;
+          const cd = cardDimensionsFor(entry);
+          const px = normToCardPx(l.x, l.y, vp, cd.width, cd.height);
+          const cx = px.x + cd.width / 2;
+          const cy = px.y + cd.height / 2;
+          if (
+            cx >= rect.x &&
+            cx <= rect.x + rect.width &&
+            cy >= rect.y &&
+            cy <= rect.y + rect.height
+          ) {
+            hits.add(entry.id);
+          }
         }
       }
       setSelectedMulti(hits);
@@ -2107,11 +2357,72 @@ export function App() {
       const entry = entryMap.get(cardId);
       const stack = metadata!.stacks.find((s) => s.id === stackId);
       if (!entry || !stack) return [];
+      const inTab = activeStackTab?.id === stackId;
+      const hasMulti =
+        inTab && selectedMulti.size >= 2 && selectedMulti.has(cardId);
+      const targetEntries = hasMulti
+        ? Array.from(selectedMulti)
+            .filter((id) => stack.members.some((m) => m.cardId === id))
+            .map((id) => entryMap.get(id))
+            .filter((item): item is FileEntry => Boolean(item))
+        : [entry];
+      const countSuffix =
+        targetEntries.length > 1 ? ` (${targetEntries.length})` : "";
       const bounds = getZPositionBounds(metadata!, {
         kind: "stack-member",
         stackId,
         cardId,
       });
+
+      const zRows: ContextMenuRow[] = inTab
+        ? []
+        : [
+            { kind: "divider", id: "d1" },
+            {
+              kind: "item",
+              id: "z-front",
+              label: "Bring to Front of Stack",
+              shortcut: "Ctrl+]",
+              disabled: bounds.isFront,
+              onSelect: () =>
+                commitMetadata((m) =>
+                  reorderStackMemberZ(m, stackId, cardId, "front")
+                ),
+            },
+            {
+              kind: "item",
+              id: "z-fwd",
+              label: "Bring Forward",
+              shortcut: "]",
+              disabled: bounds.isFront,
+              onSelect: () =>
+                commitMetadata((m) =>
+                  reorderStackMemberZ(m, stackId, cardId, "forward")
+                ),
+            },
+            {
+              kind: "item",
+              id: "z-bwd",
+              label: "Send Backward",
+              shortcut: "[",
+              disabled: bounds.isBack,
+              onSelect: () =>
+                commitMetadata((m) =>
+                  reorderStackMemberZ(m, stackId, cardId, "backward")
+                ),
+            },
+            {
+              kind: "item",
+              id: "z-back",
+              label: "Send to Back of Stack",
+              shortcut: "Ctrl+[",
+              disabled: bounds.isBack,
+              onSelect: () =>
+                commitMetadata((m) =>
+                  reorderStackMemberZ(m, stackId, cardId, "back")
+                ),
+            },
+          ];
 
       return [
         {
@@ -2119,6 +2430,7 @@ export function App() {
           id: "peek",
           label: "Peek",
           shortcut: "Space",
+          disabled: hasMulti,
           onSelect: () => setPeekCardId(cardId),
         },
         {
@@ -2130,6 +2442,7 @@ export function App() {
               : entry.kind === "note"
                 ? "Edit Note"
                 : "Open",
+          disabled: hasMulti,
           onSelect: () => void handleOpenEntry(entry),
         },
         {
@@ -2137,129 +2450,101 @@ export function App() {
           id: "rename-member",
           label: "Rename",
           shortcut: "F2",
-          disabled: entry.kind === "note",
+          disabled: hasMulti || entry.kind === "note",
           onSelect: () => setRenamingCardId(entry.id),
         },
         {
           kind: "item",
           id: "reveal-member",
           label: "Show in File Explorer",
+          disabled: hasMulti,
           onSelect: () => void handleRevealInExplorer(entry),
         },
         { kind: "divider", id: "d-ops" },
         {
           kind: "item",
           id: "copy-member",
-          label: "Copy",
+          label: `Copy${countSuffix}`,
           shortcut: "Ctrl+C",
-          onSelect: () => void handleCopyOrCutSelected(false, [entry]),
+          onSelect: () => void handleCopyOrCutSelected(false, targetEntries),
         },
         {
           kind: "item",
           id: "cut-member",
-          label: "Cut",
+          label: `Cut${countSuffix}`,
           shortcut: "Ctrl+X",
-          onSelect: () => void handleCopyOrCutSelected(true, [entry]),
+          onSelect: () => void handleCopyOrCutSelected(true, targetEntries),
         },
         {
           kind: "item",
           id: "move-to-folder-member",
-          label: "Move to Folder…",
-          onSelect: () => void handlePickFolderAndTransfer([entry], "move"),
+          label: `Move${countSuffix} to Folder…`,
+          onSelect: () => void handlePickFolderAndTransfer(targetEntries, "move"),
         },
         {
           kind: "item",
           id: "copy-to-folder-member",
-          label: "Copy to Folder…",
-          onSelect: () => void handlePickFolderAndTransfer([entry], "copy"),
+          label: `Copy${countSuffix} to Folder…`,
+          onSelect: () => void handlePickFolderAndTransfer(targetEntries, "copy"),
         },
-        { kind: "divider", id: "d1" },
-        {
-          kind: "item",
-          id: "z-front",
-          label: "Bring to Front of Stack",
-          shortcut: "Ctrl+]",
-          disabled: bounds.isFront,
-          onSelect: () =>
-            commitMetadata((m) =>
-              reorderStackMemberZ(m, stackId, cardId, "front")
-            ),
-        },
-        {
-          kind: "item",
-          id: "z-fwd",
-          label: "Bring Forward",
-          shortcut: "]",
-          disabled: bounds.isFront,
-          onSelect: () =>
-            commitMetadata((m) =>
-              reorderStackMemberZ(m, stackId, cardId, "forward")
-            ),
-        },
-        {
-          kind: "item",
-          id: "z-bwd",
-          label: "Send Backward",
-          shortcut: "[",
-          disabled: bounds.isBack,
-          onSelect: () =>
-            commitMetadata((m) =>
-              reorderStackMemberZ(m, stackId, cardId, "backward")
-            ),
-        },
-        {
-          kind: "item",
-          id: "z-back",
-          label: "Send to Back of Stack",
-          shortcut: "Ctrl+[",
-          disabled: bounds.isBack,
-          onSelect: () =>
-            commitMetadata((m) =>
-              reorderStackMemberZ(m, stackId, cardId, "back")
-            ),
-        },
+        ...zRows,
         { kind: "divider", id: "d2" },
         {
           kind: "item",
           id: "detach",
-          label: `Remove from "${stack.label}"`,
+          label: `Remove${countSuffix} from "${stack.label}"`,
           onSelect: () => {
-            const member = stack.members.find((m) => m.cardId === cardId);
             const vp = viewportRef.current;
             const curDims = dimsRef.current;
-            const stPx = normToStackPx(stack, vp, curDims);
-            const worldNorm = cardPxToNorm(
-              stPx.x + (member?.dx ?? 0) + curDims.width + 24,
-              stPx.y + (member?.dy ?? 0),
-              vp,
-              curDims.width,
-              curDims.height
-            );
-            commitMetadata((prev) => {
-              const res = detachStackMember(
-                prev,
-                stackId,
-                cardId,
-                worldNorm.x,
-                worldNorm.y,
+            if (targetEntries.length === 1) {
+              const member = stack.members.find((m) => m.cardId === cardId);
+              const stPx = normToStackPx(stack, vp, curDims);
+              const worldNorm = cardPxToNorm(
+                stPx.x + (member?.dx ?? 0) + curDims.width + 24,
+                stPx.y + (member?.dy ?? 0),
                 vp,
-                curDims
+                curDims.width,
+                curDims.height
               );
-              if (res.dissolved) {
-                setFocusedStackId(null);
-                closeStackTab(stackId);
-              }
-              return res.metadata;
-            });
-            notify(`Removed "${entry.fileName}" from "${stack.label}"`);
+              commitMetadata((prev) => {
+                const res = detachStackMember(
+                  prev,
+                  stackId,
+                  cardId,
+                  worldNorm.x,
+                  worldNorm.y,
+                  vp,
+                  curDims
+                );
+                if (res.dissolved) {
+                  setFocusedStackId(null);
+                  closeStackTab(stackId);
+                }
+                return res.metadata;
+              });
+              notify(`Removed "${entry.fileName}" from "${stack.label}"`);
+            } else {
+              const ids = targetEntries.map((t) => t.id);
+              commitMetadata((prev) => {
+                const res = detachStackMembers(prev, stackId, ids, vp, curDims);
+                if (res.dissolved) {
+                  setFocusedStackId(null);
+                  closeStackTab(stackId);
+                }
+                return res.metadata;
+              });
+              setSelectedMulti(new Set());
+              setSelectedCardId(null);
+              notify(`Removed ${ids.length} items from "${stack.label}"`);
+            }
           },
         },
         {
           kind: "item",
           id: "trash",
-          label: "Move to Recycle Bin",
+          label: `Move${countSuffix} to Recycle Bin`,
           danger: true,
-          onSelect: () => void handleTrashCard(entry),
+          onSelect: () => void handleTrashCards(targetEntries),
         },
       ];
     }
@@ -2584,9 +2869,132 @@ export function App() {
         {
           kind: "item",
           id: "trash",
-          label: "Move to Recycle Bin",
+          label: `Move${countSuffix} to Recycle Bin`,
           danger: true,
-          onSelect: () => void handleTrashCard(entry),
+          onSelect: () => void handleTrashCards(targetEntries),
+        },
+      ];
+    }
+
+    // Stack-Tab-specific canvas context menu (distinct from the main Desk menu!)
+    if (activeStackTab) {
+      const stackEntries = activeStackTab.members
+        .map((m) => entryMap.get(m.cardId))
+        .filter((item): item is FileEntry => Boolean(item));
+      return [
+        {
+          kind: "item",
+          id: "tab-new-note",
+          label: `New Note in "${activeStackTab.label}"`,
+          onSelect: () => void handleAddNote(),
+        },
+        {
+          kind: "item",
+          id: "tab-select-all",
+          label: `Select All in Stack (${activeStackTab.members.length})`,
+          shortcut: "Ctrl+A",
+          disabled: activeStackTab.members.length === 0,
+          onSelect: () => {
+            setSelectedCardId(null);
+            setSelectedMulti(new Set(activeStackTab.members.map((m) => m.cardId)));
+          },
+        },
+        {
+          kind: "item",
+          id: "tab-arrange-grid",
+          label: "Arrange Cards in Grid",
+          disabled: activeStackTab.members.length === 0,
+          onSelect: () => {
+            commitMetadata((m) =>
+              arrangeStackTabGrid(m, activeStackTab.id, viewportRef.current, dimsRef.current)
+            );
+            notify(`Arranged "${activeStackTab.label}" in a grid`);
+          },
+        },
+        { kind: "divider", id: "d-tab-1" },
+        {
+          kind: "item",
+          id: "tab-snooze",
+          label: "Snooze This Stack…",
+          onSelect: () => setSnoozePickerStackId(activeStackTab.id),
+        },
+        {
+          kind: "item",
+          id: "tab-previews",
+          label: activeStackTab.hidePreviews ? "Show Stack Previews" : "Hide Stack Previews",
+          onSelect: () =>
+            commitMetadata((m) => toggleStackPreviews(m, activeStackTab.id)),
+        },
+        { kind: "divider", id: "d-tab-2" },
+        {
+          kind: "item",
+          id: "tab-copy-all",
+          label: `Copy All Stack Files (${stackEntries.length})`,
+          shortcut: "Ctrl+C",
+          disabled: stackEntries.length === 0,
+          onSelect: () => void handleCopyOrCutSelected(false, stackEntries),
+        },
+        {
+          kind: "item",
+          id: "tab-move-flat",
+          label: "Move Stack Files to Folder…",
+          disabled: stackEntries.length === 0,
+          onSelect: () =>
+            void handlePickFolderAndTransfer(stackEntries, "move", null, activeStackTab.id),
+        },
+        {
+          kind: "item",
+          id: "tab-move-folder",
+          label: `Move as "${activeStackTab.label}\\" Folder to…`,
+          disabled: stackEntries.length === 0,
+          onSelect: () =>
+            void handlePickFolderAndTransfer(
+              stackEntries,
+              "move",
+              activeStackTab.label,
+              activeStackTab.id
+            ),
+        },
+        { kind: "divider", id: "d-tab-3" },
+        {
+          kind: "item",
+          id: "tab-undo",
+          label: "Undo",
+          shortcut: "Ctrl+Z",
+          disabled: history!.past.length === 0,
+          onSelect: handleUndo,
+        },
+        {
+          kind: "item",
+          id: "tab-redo",
+          label: "Redo",
+          shortcut: "Ctrl+Y",
+          disabled: history!.future.length === 0,
+          onSelect: handleRedo,
+        },
+        { kind: "divider", id: "d-tab-4" },
+        {
+          kind: "item",
+          id: "tab-ungroup",
+          label: "Ungroup Stack Back to Desk",
+          onSelect: () => {
+            const id = activeStackTab.id;
+            const label = activeStackTab.label;
+            closeStackTab(id);
+            commitMetadata((m) =>
+              ungroupStack(m, id, viewportRef.current, dimsRef.current)
+            );
+            setSelectedMulti(new Set());
+            setSelectedCardId(null);
+            notify(`Ungrouped "${label}"`);
+          },
+        },
+        {
+          kind: "item",
+          id: "tab-close",
+          label: "Close Stack Tab",
+          shortcut: "Ctrl+W",
+          onSelect: () => closeStackTab(activeStackTab.id),
         },
       ];
     }
@@ -2595,7 +3003,7 @@ export function App() {
       {
         kind: "item",
         id: "new-note",
-        label: activeStackTab ? `New Note in "${activeStackTab.label}"` : "New Note",
+        label: "New Note",
         onSelect: () => void handleAddNote(),
       },
       {
@@ -2669,7 +3077,6 @@ export function App() {
     <div
       className="desk-app"
       onPointerDown={() => {
-        if (themeOpen) setThemeOpen(false);
         if (snoozedOpen) setSnoozedOpen(false);
         if (settingsOpen) setSettingsOpen(false);
         if (drawerOpen) setDrawerOpen(false);
@@ -2684,7 +3091,11 @@ export function App() {
             role="tab"
             aria-selected={activeTab === "desk"}
             className={`desk-tab${activeTab === "desk" ? " is-active" : ""}`}
-            onClick={() => setActiveTab("desk")}
+            onClick={() => {
+              setActiveTab("desk");
+              setSelectedMulti(new Set());
+              setSelectedCardId(null);
+            }}
           >
             <Monitor size={16} strokeWidth={1.65} />
             <span>{deskInfo.label}</span>
@@ -2701,11 +3112,17 @@ export function App() {
                 aria-selected={isCurrent}
                 tabIndex={0}
                 className={`desk-tab${isCurrent ? " is-active" : ""}`}
-                onClick={() => setActiveTab(stackId)}
+                onClick={() => {
+                  setActiveTab(stackId);
+                  setSelectedMulti(new Set());
+                  setSelectedCardId(null);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
                     setActiveTab(stackId);
+                    setSelectedMulti(new Set());
+                    setSelectedCardId(null);
                   }
                 }}
               >
@@ -2731,132 +3148,124 @@ export function App() {
         </div>
 
         <div className="topbar-controls">
-          <button
-            type="button"
-            className="ui-btn"
-            disabled={history.past.length === 0}
-            title="Undo (Ctrl+Z)"
-            onClick={handleUndo}
-          >
-            <Undo2 size={16} strokeWidth={1.65} />
-            Undo
-          </button>
-          <button
-            type="button"
-            className="ui-btn"
-            disabled={activeTab !== "desk" || selectedMulti.size < 2}
-            title="Group selected cards into a Stack (G)"
-            onClick={handleGroupSelected}
-          >
-            <Layers size={16} strokeWidth={1.65} />
-            Group{selectedMulti.size >= 2 ? ` (${selectedMulti.size})` : ""}
-          </button>
-          <button
-            type="button"
-            className="ui-btn"
-            title={
-              activeStackTab
-                ? `Add Note inside ${activeStackTab.label}`
-                : "Drop new Note onto Desk"
-            }
-            onClick={() => void handleAddNote()}
-          >
-            <Plus size={16} strokeWidth={1.65} />
-            Note
-          </button>
-          <button
-            type="button"
-            className={`ui-btn${!metadata.showPreviews ? " ui-btn-active" : ""}`}
-            onClick={handleTogglePreviews}
-          >
-            {metadata.showPreviews ? (
-              <Eye size={16} strokeWidth={1.65} />
-            ) : (
-              <EyeOff size={16} strokeWidth={1.65} />
+          <div className="topbar-primary-group" role="group" aria-label="Workspace Destinations">
+            <button
+              type="button"
+              className={`ui-btn ui-btn-workspace${cabinetsOpen ? " ui-btn-active" : ""}`}
+              title="Pin folders as auto-reveal Filing Cabinets (OneDrive, Google Drive, WSL)"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => {
+                setSettingsOpen(false);
+                setSnoozedOpen(false);
+                setDrawerOpen(false);
+                setCabinetsOpen((o) => !o);
+              }}
+            >
+              <Archive size={16} strokeWidth={1.75} />
+              Cabinets
+              <span className="count-pill">{settings.pinnedCabinets.length}</span>
+            </button>
+            <button
+              type="button"
+              className={`ui-btn ui-btn-workspace${drawerOpen ? " ui-btn-active" : ""}`}
+              title="Open Unsorted Drawer, Rapid Triage & AI Organizer"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => {
+                setSettingsOpen(false);
+                setSnoozedOpen(false);
+                setCabinetsOpen(false);
+                setDrawerOpen((o) => !o);
+              }}
+            >
+              <Inbox size={16} strokeWidth={1.75} />
+              Drawer
+              <span className="count-pill">{drawerEntries.length}</span>
+            </button>
+            <button
+              type="button"
+              className={`ui-btn ui-btn-workspace${snoozedOpen ? " ui-btn-active" : ""}`}
+              title="View Snoozed Stacks"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => {
+                setSettingsOpen(false);
+                setDrawerOpen(false);
+                setCabinetsOpen(false);
+                setSnoozedOpen((o) => !o);
+              }}
+            >
+              <Clock size={16} strokeWidth={1.75} />
+              Snoozed
+              <span className="count-pill">{snoozedStacks.length}</span>
+            </button>
+          </div>
+
+          <span className="toolbar-sep" />
+
+          <div className="topbar-utility-group" role="group" aria-label="Desk Actions">
+            <button
+              type="button"
+              className="ui-btn ui-btn-quiet"
+              title={
+                activeStackTab
+                  ? `Add Note inside ${activeStackTab.label}`
+                  : "Drop new Note onto Desk"
+              }
+              onClick={() => void handleAddNote()}
+            >
+              <Plus size={15} strokeWidth={1.65} />
+              Note
+            </button>
+            {activeTab === "desk" && (
+              <button
+                type="button"
+                className="ui-btn ui-btn-quiet"
+                disabled={selectedMulti.size < 2}
+                title="Group selected cards into a Stack (G)"
+                onClick={handleGroupSelected}
+              >
+                <Layers size={15} strokeWidth={1.65} />
+                Group{selectedMulti.size >= 2 ? ` (${selectedMulti.size})` : ""}
+              </button>
             )}
-            {metadata.showPreviews ? "Previews" : "Hidden"}
-          </button>
-          <button
-            type="button"
-            className={`ui-btn${cabinetsOpen ? " ui-btn-active" : ""}`}
-            title="Pin folders as auto-reveal Filing Cabinets (OneDrive, Google Drive, WSL)"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => {
-              setThemeOpen(false);
-              setSettingsOpen(false);
-              setSnoozedOpen(false);
-              setDrawerOpen(false);
-              setCabinetsOpen((o) => !o);
-            }}
-          >
-            <Archive size={16} strokeWidth={1.65} />
-            Cabinets
-            <span className="count-pill">{settings.pinnedCabinets.length}</span>
-          </button>
-          <button
-            type="button"
-            className={`ui-btn${drawerOpen ? " ui-btn-active" : ""}`}
-            title="Open Unsorted Drawer, Rapid Triage & AI Organizer"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => {
-              setThemeOpen(false);
-              setSettingsOpen(false);
-              setSnoozedOpen(false);
-              setCabinetsOpen(false);
-              setDrawerOpen((o) => !o);
-            }}
-          >
-            <Inbox size={16} strokeWidth={1.65} />
-            Drawer
-            <span className="count-pill">{drawerEntries.length}</span>
-          </button>
-          <button
-            type="button"
-            className={`ui-btn${snoozedOpen ? " ui-btn-active" : ""}`}
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => {
-              setThemeOpen(false);
-              setSettingsOpen(false);
-              setDrawerOpen(false);
-              setCabinetsOpen(false);
-              setSnoozedOpen((o) => !o);
-            }}
-          >
-            <Clock size={16} strokeWidth={1.65} />
-            Snoozed
-            <span className="count-pill">{snoozedStacks.length}</span>
-          </button>
-          <button
-            type="button"
-            className={`ui-btn${themeOpen ? " ui-btn-active" : ""}`}
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => {
-              setSnoozedOpen(false);
-              setSettingsOpen(false);
-              setDrawerOpen(false);
-              setCabinetsOpen(false);
-              setThemeOpen((o) => !o);
-            }}
-          >
-            <Palette size={16} strokeWidth={1.65} />
-            Theme
-          </button>
-          <button
-            type="button"
-            className={`ui-btn${settingsOpen ? " ui-btn-active" : ""}`}
-            title="Settings, Card Size & Global Hotkey"
-            aria-label="Settings"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => {
-              setSnoozedOpen(false);
-              setThemeOpen(false);
-              setDrawerOpen(false);
-              setCabinetsOpen(false);
-              setSettingsOpen((o) => !o);
-            }}
-          >
-            <Settings size={16} strokeWidth={1.65} />
-          </button>
+            <button
+              type="button"
+              className="ui-btn ui-btn-quiet ui-btn-icon"
+              disabled={history.past.length === 0}
+              title="Undo (Ctrl+Z)"
+              aria-label="Undo"
+              onClick={handleUndo}
+            >
+              <Undo2 size={15} strokeWidth={1.65} />
+            </button>
+            <button
+              type="button"
+              className={`ui-btn ui-btn-quiet ui-btn-icon${!metadata.showPreviews ? " ui-btn-active" : ""}`}
+              title={metadata.showPreviews ? "Hide file previews (Privacy mode)" : "Show file previews"}
+              aria-label={metadata.showPreviews ? "Hide file previews" : "Show file previews"}
+              onClick={handleTogglePreviews}
+            >
+              {metadata.showPreviews ? (
+                <Eye size={15} strokeWidth={1.65} />
+              ) : (
+                <EyeOff size={15} strokeWidth={1.65} />
+              )}
+            </button>
+            <button
+              type="button"
+              className={`ui-btn ui-btn-quiet ui-btn-icon${settingsOpen ? " ui-btn-active" : ""}`}
+              title="Settings, Theme, Card Size & Hotkey"
+              aria-label="Settings"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => {
+                setSnoozedOpen(false);
+                setDrawerOpen(false);
+                setCabinetsOpen(false);
+                setSettingsOpen((o) => !o);
+              }}
+            >
+              <Settings size={15} strokeWidth={1.65} />
+            </button>
+          </div>
         </div>
       </header>
 
@@ -2939,7 +3348,7 @@ export function App() {
                   y={member.tabY}
                   zIndex={member.zIndex}
                   concealed={!metadata.showPreviews || activeStackTab.hidePreviews}
-                  selected={selectedCardId === member.cardId}
+                  selected={selectedCardId === member.cardId || selectedMulti.has(member.cardId)}
                   dragging={draggingCardIds.has(member.cardId)}
                   isCut={cutCardIds.has(member.cardId)}
                   resolvedThumbnailUrl={pdfThumbMap[entry.id]}
@@ -2959,7 +3368,10 @@ export function App() {
                   onContextMenu={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    setSelectedCardId(member.cardId);
+                    if (!selectedMulti.has(member.cardId)) {
+                      setSelectedMulti(new Set());
+                      setSelectedCardId(member.cardId);
+                    }
                     setContextMenu({
                       x: e.clientX,
                       y: e.clientY,
@@ -3126,24 +3538,24 @@ export function App() {
                 />
               );
             })}
-
-            {lassoRect && (
-              <div
-                className="lasso-box"
-                style={{
-                  left: lassoRect.x,
-                  top: lassoRect.y,
-                  width: lassoRect.width,
-                  height: lassoRect.height,
-                }}
-              />
-            )}
           </>
+        )}
+
+        {lassoRect && (
+          <div
+            className="lasso-box"
+            style={{
+              left: lassoRect.x,
+              top: lassoRect.y,
+              width: lassoRect.width,
+              height: lassoRect.height,
+            }}
+          />
         )}
 
         <FilingCabinetBar
           cabinets={settings.pinnedCabinets}
-          visible={activeTab === "desk" && isDraggingAny}
+          visible={isDraggingAny}
           activeCabinetId={activeCabinetId}
           draggingCount={
             draggingStackId
@@ -3203,17 +3615,6 @@ export function App() {
           onClose={() => setSnoozedOpen(false)}
         />
 
-        <ThemePopover
-          open={themeOpen}
-          themes={allThemes}
-          activeThemeId={activeTheme.id}
-          onSelectTheme={handleSelectTheme}
-          onImportTheme={handleImportTheme}
-          onDeleteCustomTheme={handleDeleteCustomTheme}
-          onClose={() => setThemeOpen(false)}
-          onNotify={notify}
-        />
-
         <SettingsPopover
           open={settingsOpen}
           rootPath={deskInfo.rootPath}
@@ -3221,8 +3622,16 @@ export function App() {
           cloudOnlyCount={cloudOnlyCount}
           mode={backend.mode}
           settings={settings}
+          showPreviews={metadata.showPreviews}
+          themes={allThemes}
+          activeThemeId={activeTheme.id}
           onSaveSettings={handleSaveSettings}
+          onTogglePreviews={handleTogglePreviews}
           onRepackDesk={handleRepackLooseCards}
+          onSelectTheme={handleSelectTheme}
+          onImportTheme={handleImportTheme}
+          onDeleteCustomTheme={handleDeleteCustomTheme}
+          onNotify={notify}
           onClose={() => setSettingsOpen(false)}
         />
 

@@ -977,6 +977,133 @@ export function moveStackMemberInTab(
   };
 }
 
+export function moveStackMembersBatchInTab(
+  meta: DeskMetadata,
+  stackId: string,
+  updates: Record<string, { tabX: number; tabY: number }>
+): DeskMetadata {
+  return {
+    ...meta,
+    stacks: meta.stacks.map((s) => {
+      if (s.id !== stackId) return s;
+      return {
+        ...s,
+        members: s.members.map((m) => {
+          const next = updates[m.cardId];
+          return next
+            ? { ...m, tabX: Math.round(next.tabX), tabY: Math.round(next.tabY) }
+            : m;
+        }),
+      };
+    }),
+  };
+}
+
+/** Visual reading-order Shift+Click range selection inside an open Stack Tab. */
+export function getTabReadingOrderRange(
+  stack: StackData,
+  anchorId: string,
+  targetId: string
+): string[] {
+  const ordered = [...stack.members]
+    .sort((a, b) => {
+      const rowA = Math.round(a.tabY / 60);
+      const rowB = Math.round(b.tabY / 60);
+      if (rowA !== rowB) return rowA - rowB;
+      return a.tabX - b.tabX;
+    })
+    .map((m) => m.cardId);
+
+  const a = ordered.indexOf(anchorId);
+  const b = ordered.indexOf(targetId);
+  if (a === -1 || b === -1) return [targetId];
+  const [start, end] = a <= b ? [a, b] : [b, a];
+  return ordered.slice(start, end + 1);
+}
+
+/** Neatly arranges all cards inside a Stack Tab into a clean grid below the sub-bar. */
+export function arrangeStackTabGrid(
+  meta: DeskMetadata,
+  stackId: string,
+  viewport: ViewportSize,
+  dims: CardDimensions
+): DeskMetadata {
+  const gapX = 20;
+  const gapY = 20;
+  const cellW = dims.width + gapX;
+  const cellH = dims.height + gapY;
+  const cols = Math.max(1, Math.floor((viewport.width - 48) / cellW));
+
+  return {
+    ...meta,
+    stacks: meta.stacks.map((s) => {
+      if (s.id !== stackId) return s;
+      const ordered = [...s.members].sort((a, b) => a.zIndex - b.zIndex);
+      const nextById = new Map<string, { tabX: number; tabY: number }>();
+      ordered.forEach((m, i) => {
+        nextById.set(m.cardId, {
+          tabX: 32 + (i % cols) * cellW,
+          tabY: 72 + Math.floor(i / cols) * cellH,
+        });
+      });
+      return {
+        ...s,
+        members: s.members.map((m) => {
+          const pos = nextById.get(m.cardId);
+          return pos ? { ...m, tabX: pos.tabX, tabY: pos.tabY } : m;
+        }),
+      };
+    }),
+  };
+}
+
+/** Removes one or more cards from a Stack back onto open spots on the Desk. */
+export function detachStackMembers(
+  meta: DeskMetadata,
+  stackId: string,
+  cardIds: string[],
+  viewport: ViewportSize,
+  dims: CardDimensions
+): { metadata: DeskMetadata; dissolved: boolean } {
+  const stack = meta.stacks.find((s) => s.id === stackId);
+  const detachSet = new Set(cardIds);
+  if (!stack || detachSet.size === 0) {
+    return { metadata: meta, dissolved: false };
+  }
+
+  let working = meta;
+  const remaining = stack.members.filter((m) => !detachSet.has(m.cardId));
+  const dissolved = remaining.length <= 1;
+
+  const nextCards = { ...working.cards };
+  let maxZ = getMaxDeskZ(working);
+
+  // Place each detached card in an open slot near the stack or Desk center
+  const toPlace = dissolved
+    ? [...stack.members.map((m) => m.cardId)]
+    : cardIds.filter((id) => stack.members.some((m) => m.cardId === id));
+
+  const baseStacks = dissolved
+    ? working.stacks.filter((s) => s.id !== stackId)
+    : working.stacks.map((s) => (s.id === stackId ? { ...s, members: remaining } : s));
+
+  working = { ...working, stacks: baseStacks, cards: nextCards };
+
+  for (const id of toPlace) {
+    maxZ += 1;
+    const slot = findOpenDeskSlot(working, viewport, dims) ?? { x: 0.48, y: 0.46 };
+    working = {
+      ...working,
+      cards: {
+        ...working.cards,
+        [id]: { x: slot.x, y: slot.y, zIndex: maxZ },
+      },
+    };
+  }
+
+  return { metadata: working, dissolved };
+}
+
 export function addCardToStackInTab(
   meta: DeskMetadata,
   stackId: string,

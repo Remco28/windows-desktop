@@ -13,18 +13,22 @@ import {
   addLooseCardsToStack,
   applyAiStackPlan,
   arrangeLooseCardsCleanly,
+  arrangeStackTabGrid,
   buildCalmInitialMetadata,
   createHistory,
   detachStackMember,
+  detachStackMembers,
   detectAndRecoverClutteredPileup,
   ensureNormalizedMetadata,
   findOpenDeskSlot,
   getReadingOrderRange,
+  getTabReadingOrderRange,
   getZPositionBounds,
   groupLooseCardsIntoStack,
   mergeStacks,
   moveLooseCardsBatch,
   moveStackMemberInTab,
+  moveStackMembersBatchInTab,
   normToCardPx,
   normToStackPx,
   nudgeStackMember,
@@ -378,5 +382,28 @@ describe("deskStore normalized layout, ultrawide, and multi-select operations", 
     );
     expect(afterStackFiled.stacks).toHaveLength(0);
     expect(afterStackFiled.cards["m1"]).toBeUndefined();
+  });
+
+  it("supports multi-select batch drag, Shift-range select, grid arrange & batch detach inside a Stack Tab", () => {
+    const meta = sampleMeta();
+    const range = getTabReadingOrderRange(meta.stacks[0], "m1", "m3");
+    expect(range).toEqual(["m1", "m2", "m3"]);
+
+    const batchMoved = moveStackMembersBatchInTab(meta, "st-1", {
+      m1: { tabX: 120, tabY: 160 },
+      m2: { tabX: 250, tabY: 160 },
+    });
+    expect(batchMoved.stacks[0].members.find((m) => m.cardId === "m1")?.tabX).toBe(120);
+    expect(batchMoved.stacks[0].members.find((m) => m.cardId === "m2")?.tabX).toBe(250);
+
+    const gridded = arrangeStackTabGrid(batchMoved, "st-1", VP_1080, DIMS);
+    expect(gridded.stacks[0].members.find((m) => m.cardId === "m1")?.tabY).toBe(72);
+
+    const detached = detachStackMembers(gridded, "st-1", ["m1", "m2"], VP_1080, DIMS);
+    expect(detached.dissolved).toBe(true);
+    expect(detached.metadata.stacks).toHaveLength(0);
+    expect(detached.metadata.cards["m1"]).toBeDefined();
+    expect(detached.metadata.cards["m2"]).toBeDefined();
+    expect(detached.metadata.cards["m3"]).toBeDefined();
   });
 });
