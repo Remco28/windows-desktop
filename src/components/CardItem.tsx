@@ -17,12 +17,16 @@ export interface CardItemProps {
   concealed: boolean;
   selected: boolean;
   dragging?: boolean;
+  isCut?: boolean;
   mergeReady?: boolean;
   detachReady?: boolean;
   resolvedThumbnailUrl?: string | null;
   editingNote?: boolean;
+  editingName?: boolean;
   onCommitNote?: (nextContent: string) => void;
   onCancelEditNote?: () => void;
+  onCommitRename?: (nextName: string) => void;
+  onCancelRename?: () => void;
   onPointerDown?: (e: ReactPointerEvent<HTMLDivElement>) => void;
   onDoubleClick?: (e: ReactMouseEvent<HTMLDivElement>) => void;
   onContextMenu?: (e: ReactMouseEvent<HTMLDivElement>) => void;
@@ -62,22 +66,32 @@ export function CardItem({
   concealed,
   selected,
   dragging = false,
+  isCut = false,
   mergeReady = false,
   detachReady = false,
   resolvedThumbnailUrl,
   editingNote = false,
+  editingName = false,
   onCommitNote,
   onCancelEditNote,
+  onCommitRename,
+  onCancelRename,
   onPointerDown,
   onDoubleClick,
   onContextMenu,
 }: CardItemProps) {
   const [noteDraft, setNoteDraft] = useState(entry.previewText ?? "");
+  const [nameDraft, setNameDraft] = useState(entry.fileName);
   const noteInputRef = useRef<HTMLTextAreaElement>(null);
+  const renameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setNoteDraft(entry.previewText ?? "");
   }, [entry.previewText, editingNote]);
+
+  useEffect(() => {
+    setNameDraft(entry.fileName);
+  }, [entry.fileName, editingName]);
 
   useEffect(() => {
     if (editingNote && noteInputRef.current) {
@@ -91,6 +105,19 @@ export function CardItem({
       }
     }
   }, [editingNote]);
+
+  useEffect(() => {
+    if (editingName && renameInputRef.current) {
+      renameInputRef.current.focus();
+      const val = renameInputRef.current.value;
+      const dotIdx = entry.kind === "folder" ? -1 : val.lastIndexOf(".");
+      if (dotIdx > 0) {
+        renameInputRef.current.setSelectionRange(0, dotIdx);
+      } else {
+        renameInputRef.current.select();
+      }
+    }
+  }, [editingName, entry.kind]);
 
   const cardWidth =
     entry.kind === "note"
@@ -111,6 +138,7 @@ export function CardItem({
     entry.kind === "shortcut" ? "is-shortcut" : "",
     selected ? "is-selected" : "",
     dragging ? "is-dragging" : "",
+    isCut ? "is-cut" : "",
     mergeReady ? "is-merge-ready" : "",
     detachReady ? "is-detach-ready" : "",
   ]
@@ -118,6 +146,30 @@ export function CardItem({
     .join(" ");
 
   const thumbUrl = resolvedThumbnailUrl || entry.thumbnailUrl || null;
+
+  const renameInputEl = (
+    <input
+      ref={renameInputRef}
+      type="text"
+      className="card-rename-input"
+      value={nameDraft}
+      onChange={(e) => setNameDraft(e.target.value)}
+      onPointerDown={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onBlur={() => onCommitRename?.(nameDraft)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          e.stopPropagation();
+          onCommitRename?.(nameDraft);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          onCancelRename?.();
+        }
+      }}
+    />
+  );
 
   return (
     <div
@@ -131,7 +183,7 @@ export function CardItem({
         zIndex: dragging ? 500 : zIndex,
       }}
       onPointerDown={(e) => {
-        if (editingNote) {
+        if (editingNote || editingName) {
           e.stopPropagation();
           return;
         }
@@ -210,9 +262,13 @@ export function CardItem({
             )}
           </div>
           <div className="card-footer">
-            <span className="card-name">
-              {entry.fileName.replace(/\.lnk$/i, "")}
-            </span>
+            {editingName ? (
+              renameInputEl
+            ) : (
+              <span className="card-name">
+                {entry.fileName.replace(/\.lnk$/i, "")}
+              </span>
+            )}
           </div>
         </>
       ) : (
@@ -256,7 +312,11 @@ export function CardItem({
             )}
           </div>
           <div className="card-footer">
-            <span className="card-name">{entry.fileName}</span>
+            {editingName ? (
+              renameInputEl
+            ) : (
+              <span className="card-name">{entry.fileName}</span>
+            )}
           </div>
         </>
       )}

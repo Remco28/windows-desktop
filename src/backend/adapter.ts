@@ -1,5 +1,13 @@
 import type { DeskTheme } from "../theme/schema";
-import type { AppSettings, DeskMetadata, DeskSnapshot, FileEntry } from "./types";
+import type {
+  AppSettings,
+  DeskMetadata,
+  DeskSnapshot,
+  FileEntry,
+  RenameResult,
+  TransferRecord,
+  TransferResult,
+} from "./types";
 import { MockDeskBackend } from "./mockAdapter";
 import { TauriDeskBackend } from "./tauriAdapter";
 
@@ -12,6 +20,10 @@ export interface DeskBackend {
   loadSettings(): Promise<AppSettings>;
   saveSettings(settings: AppSettings): Promise<void>;
   openEntry(entry: FileEntry): Promise<string>;
+  revealInExplorer(entry: FileEntry): Promise<string>;
+  openFolderPath(folderPath: string): Promise<string>;
+  pickFolder(title?: string): Promise<string | null>;
+  renameEntry(entry: FileEntry, newName: string): Promise<RenameResult>;
   readFileBase64(entry: FileEntry): Promise<string | null>;
   createNote(deskId: string, initialText?: string): Promise<FileEntry>;
   updateNote(entry: FileEntry, content: string): Promise<void>;
@@ -25,8 +37,24 @@ export interface DeskBackend {
     entry: FileEntry,
     folderName: string
   ): Promise<string>;
+  transferToDestination(
+    entries: FileEntry[],
+    destPath: string,
+    mode: "move" | "copy",
+    asSubfolder?: string | null
+  ): Promise<TransferResult>;
+  importExternalPaths(
+    sourcePaths: string[],
+    mode: "move" | "copy"
+  ): Promise<TransferResult>;
+  undoFileTransfer(records: TransferRecord[]): Promise<number>;
+  clipboardSetFiles(entries: FileEntry[], cut: boolean): Promise<void>;
+  clipboardPasteFiles(): Promise<TransferResult>;
   trashEntry(entry: FileEntry): Promise<void>;
   subscribeFsChanges(onChange: () => void): Promise<() => void>;
+  subscribeExternalFileDrop(
+    onDrop: (paths: string[], position: { x: number; y: number }) => void
+  ): Promise<() => void>;
 }
 
 export function isTauriRuntime(): boolean {

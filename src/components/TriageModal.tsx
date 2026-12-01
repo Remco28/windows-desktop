@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  Archive,
   ArrowRight,
   ArrowUpLeft,
   Cloud,
@@ -11,7 +12,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { FileEntry, StackData } from "../backend/types";
+import type { FileEntry, PinnedCabinet, StackData } from "../backend/types";
 import { renderPdfPeekPages } from "../preview/pdfPreview";
 import { formatRelativeAge } from "./DrawerPanel";
 
@@ -20,10 +21,12 @@ interface TriageModalProps {
   queue: FileEntry[];
   stacks: StackData[];
   desktopFolders: FileEntry[];
+  pinnedCabinets: PinnedCabinet[];
   loadFileBase64: (entry: FileEntry) => Promise<string | null>;
   onAddToStack: (entry: FileEntry, stackId: string) => void;
   onCreateStackWithItem: (entry: FileEntry, stackLabel: string) => void;
   onMoveToFolder: (entry: FileEntry, folderName: string) => Promise<void>;
+  onMoveToCabinet: (entry: FileEntry, cabinet: PinnedCabinet) => Promise<void>;
   onKeepOnDesk: (entry: FileEntry) => void;
   onOpenExternal: (entry: FileEntry) => void;
   onTrash: (entry: FileEntry) => Promise<void>;
@@ -42,10 +45,12 @@ export function TriageModal({
   queue,
   stacks,
   desktopFolders,
+  pinnedCabinets,
   loadFileBase64,
   onAddToStack,
   onCreateStackWithItem,
   onMoveToFolder,
+  onMoveToCabinet,
   onKeepOnDesk,
   onOpenExternal,
   onTrash,
@@ -341,6 +346,43 @@ export function TriageModal({
                     )}
                   </div>
                 </div>
+
+                {pinnedCabinets.length > 0 && (
+                  <div className="triage-group">
+                    <div className="section-caption">
+                      <Archive
+                        size={13}
+                        strokeWidth={1.65}
+                        style={{ verticalAlign: "text-bottom", marginRight: 5 }}
+                      />
+                      File into Pinned Cabinet (moves file off Desktop)
+                    </div>
+                    <div className="triage-chips">
+                      {pinnedCabinets.map((cab) => (
+                        <button
+                          key={cab.id}
+                          type="button"
+                          disabled={busy}
+                          className="triage-chip"
+                          title={cab.path}
+                          onClick={() => {
+                            setBusy(true);
+                            void onMoveToCabinet(current, cab).finally(() => {
+                              setBusy(false);
+                              setSortedCount((c) => c + 1);
+                            });
+                          }}
+                        >
+                          <span
+                            className="tab-color-dot"
+                            style={{ backgroundColor: cab.color }}
+                          />
+                          <span>{cab.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {targetFolders.length > 0 && (
                   <div className="triage-group">

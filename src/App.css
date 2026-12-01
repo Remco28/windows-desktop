@@ -1665,3 +1665,356 @@
 .ai-file-chip-x:hover {
   color: var(--danger);
 }
+
+/* ---------- Cut State & Inline Card Rename (v1.3) ---------- */
+.desk-card.is-cut {
+  opacity: 0.52;
+}
+
+.card-rename-input {
+  width: 100%;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--card-bg);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  padding: var(--space-1);
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+/* ---------- Toast Action Button (Undo Move) ---------- */
+.desk-toast {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  pointer-events: auto;
+}
+
+.toast-action-btn {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--on-accent);
+  background: transparent;
+  color: var(--on-accent);
+  font-family: var(--font-ui);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+  transition: opacity var(--duration-short) ease;
+}
+
+.toast-action-btn:hover {
+  opacity: 0.85;
+}
+
+/* ---------- Auto-Reveal Filing Cabinet Dock (v1.3) ---------- */
+.filing-cabinet-dock {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  transform: translate(-50%, 120%);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 640;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-4) var(--space-2);
+  max-width: calc(100% - var(--space-8));
+  transition:
+    transform var(--duration-short) ease,
+    opacity var(--duration-short) ease;
+}
+
+.filing-cabinet-dock.is-visible {
+  transform: translate(-50%, 0);
+  opacity: 1;
+}
+
+.filing-cabinet-hint {
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--card-shadow);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  white-space: nowrap;
+}
+
+.filing-cabinet-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: var(--space-3);
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  max-width: 100%;
+  padding: var(--space-4) var(--space-2) 0;
+}
+
+.filing-cabinet-tile {
+  position: relative;
+  width: 140px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transition: transform var(--duration-short) ease;
+}
+
+.filing-cabinet-tile.is-active {
+  transform: translateY(-8px);
+}
+
+.cabinet-label-tab {
+  max-width: 132px;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  border: 1px solid var(--border);
+  border-bottom: none;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  box-shadow: var(--card-shadow);
+  z-index: 2;
+}
+
+.filing-cabinet-tile.is-active .cabinet-label-tab {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.cabinet-label-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+}
+
+.filing-cabinet-tile.is-active .cabinet-label-dot {
+  background-color: var(--on-accent) !important;
+}
+
+.cabinet-label-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cabinet-drawer-body {
+  width: 100%;
+  height: 60px;
+  border-radius: var(--radius-md) var(--radius-md) var(--radius-sm) var(--radius-sm);
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--cabinet-accent, var(--accent));
+  background: var(--surface);
+  box-shadow: var(--card-shadow-lift);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition:
+    border-color var(--duration-short) ease,
+    box-shadow var(--duration-short) ease,
+    background var(--duration-short) ease;
+}
+
+.filing-cabinet-tile.is-active .cabinet-drawer-body {
+  border-color: var(--accent);
+  background: var(--card-bg);
+  box-shadow: 0 0 0 2px var(--accent-soft), var(--card-shadow-lift);
+}
+
+.cabinet-drawer-lip {
+  height: 8px;
+  background: var(--chrome-bg);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.cabinet-drawer-face {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+}
+
+.cabinet-drawer-handle {
+  width: 36px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--border);
+  border: 1px solid var(--muted);
+  transition: background var(--duration-short) ease, border-color var(--duration-short) ease;
+}
+
+.filing-cabinet-tile.is-active .cabinet-drawer-handle {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.cabinet-drawer-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-caption);
+  color: var(--muted);
+}
+
+.cabinet-drop-cue {
+  position: absolute;
+  top: -24px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+  box-shadow: var(--card-shadow);
+  z-index: 5;
+}
+
+/* ---------- Filing Cabinets Popover ---------- */
+.cabinets-popover {
+  width: 380px;
+  right: var(--space-4);
+}
+
+.popover-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.popover-subtitle {
+  font-size: var(--text-caption);
+  color: var(--muted);
+}
+
+.cabinet-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.cabinet-list-row {
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--card-bg);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.cabinet-color-btn {
+  flex-shrink: 0;
+}
+
+.cabinet-row-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.cabinet-row-label {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: pointer;
+  text-align: left;
+  max-width: 100%;
+}
+
+.cabinet-row-label:hover {
+  color: var(--accent);
+}
+
+.cabinet-source-pill {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--surface-hover);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-regular);
+  flex-shrink: 0;
+}
+
+.cabinet-row-path {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cabinet-inline-input {
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-caption);
+}
+
+.cabinet-row-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+}
+
+.icon-btn.is-danger-icon:hover {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.cabinet-manual-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--card-bg);
+}
+
+.cabinet-manual-actions,
+.cabinet-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.cabinet-footer-actions > .ui-btn:first-child {
+  flex: 1;
+}

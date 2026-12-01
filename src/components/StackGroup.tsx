@@ -38,6 +38,8 @@ export interface StackGroupProps {
   nudgingCardId: string | null;
   detachReadyCardId: string | null;
   editingNoteCardId: string | null;
+  renamingCardId: string | null;
+  cutCardIds: Set<string>;
   stackPalette: string[];
   editingLabel: boolean;
   onStartEditLabel: () => void;
@@ -51,6 +53,8 @@ export interface StackGroupProps {
   onUngroup: () => void;
   onCommitNote: (cardId: string, content: string) => void;
   onCancelEditNote: () => void;
+  onCommitRename: (entry: FileEntry, nextName: string) => void;
+  onCancelRename: () => void;
   onStackDragStart: (e: ReactPointerEvent<HTMLElement>) => void;
   onMemberPointerDown: (
     e: ReactPointerEvent<HTMLDivElement>,
@@ -82,6 +86,8 @@ export function StackGroup({
   nudgingCardId,
   detachReadyCardId,
   editingNoteCardId,
+  renamingCardId,
+  cutCardIds,
   stackPalette,
   editingLabel,
   onStartEditLabel,
@@ -95,6 +101,8 @@ export function StackGroup({
   onUngroup,
   onCommitNote,
   onCancelEditNote,
+  onCommitRename,
+  onCancelRename,
   onStackDragStart,
   onMemberPointerDown,
   onMemberDoubleClick,
@@ -283,11 +291,15 @@ export function StackGroup({
             concealed={!globalShowPreviews || stack.hidePreviews}
             selected={focused && selectedCardId === member.cardId}
             dragging={nudgingCardId === member.cardId}
+            isCut={cutCardIds.has(member.cardId)}
             detachReady={detachReadyCardId === member.cardId}
             resolvedThumbnailUrl={pdfThumbMap[entry.id]}
             editingNote={editingNoteCardId === member.cardId}
+            editingName={renamingCardId === member.cardId}
             onCommitNote={(content) => onCommitNote(member.cardId, content)}
             onCancelEditNote={onCancelEditNote}
+            onCommitRename={(nextName) => onCommitRename(entry, nextName)}
+            onCancelRename={onCancelRename}
             onPointerDown={(e) => onMemberPointerDown(e, member)}
             onDoubleClick={(e) => onMemberDoubleClick(e, entry)}
             onContextMenu={(e) => onMemberContextMenu(e, entry)}

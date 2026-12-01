@@ -1,7 +1,37 @@
 import { DEFAULT_THEME_ID } from "../theme/presets";
 import type { DeskTheme } from "../theme/schema";
 import type { DeskBackend } from "./adapter";
-import type { AppSettings, DeskMetadata, DeskSnapshot, FileEntry } from "./types";
+import type {
+  AppSettings,
+  DeskMetadata,
+  DeskSnapshot,
+  FileEntry,
+  PinnedCabinet,
+  RenameResult,
+  TransferRecord,
+  TransferResult,
+} from "./types";
+
+const DEFAULT_MOCK_CABINETS: PinnedCabinet[] = [
+  {
+    id: "cab-taxes",
+    label: "Taxes 2026",
+    path: "C:\\Users\\Frank\\OneDrive\\Documents\\Taxes 2026",
+    color: "#C4633E",
+  },
+  {
+    id: "cab-gdrive",
+    label: "Shared Projects",
+    path: "G:\\My Drive\\Projects",
+    color: "#3B6FD8",
+  },
+  {
+    id: "cab-wsl",
+    label: "WSL Dev Data",
+    path: "\\\\wsl.localhost\\Ubuntu\\home\\frank\\data",
+    color: "#3D8B68",
+  },
+];
 
 const META_STORAGE_KEY = "teamremco.desktop.mock.meta.v2";
 const THEMES_STORAGE_KEY = "teamremco.desktop.mock.themes.v1";
@@ -238,6 +268,11 @@ function buildInitialMetadata(): DeskMetadata {
 export class MockDeskBackend implements DeskBackend {
   readonly mode = "mock" as const;
   private entries: FileEntry[] = buildInitialEntries();
+  private clipboard: { entries: FileEntry[]; cut: boolean } = {
+    entries: [],
+    cut: false,
+  };
+  private archivedByDest: Map<string, FileEntry> = new Map();
 
   async loadDefaultDesk(): Promise<DeskSnapshot> {
     let metadata: DeskMetadata = buildInitialMetadata();
@@ -292,7 +327,18 @@ export class MockDeskBackend implements DeskBackend {
   async loadSettings(): Promise<AppSettings> {
     try {
       const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
-      if (raw) return JSON.parse(raw) as AppSettings;
+      if (raw) {
+        const parsed = JSON.parse(raw) as AppSettings;
+        return {
+          globalHotkey: parsed.globalHotkey ?? "Alt+Space",
+          customDeskPath: parsed.customDeskPath ?? null,
+          cardDensity: parsed.cardDensity || "compact",
+          windowBounds: parsed.windowBounds ?? null,
+          pinnedCabinets: Array.isArray(parsed.pinnedCabinets)
+            ? parsed.pinnedCabinets
+            : DEFAULT_MOCK_CABINETS,
+        };
+      }
     } catch {
       // Ignore read errors.
     }
@@ -301,6 +347,7 @@ export class MockDeskBackend implements DeskBackend {
       customDeskPath: null,
       cardDensity: "compact",
       windowBounds: null,
+      pinnedCabinets: DEFAULT_MOCK_CABINETS,
     };
   }
 
@@ -317,6 +364,42 @@ export class MockDeskBackend implements DeskBackend {
       return `Opened "${entry.fileName}" in Windows File Explorer`;
     }
     return `Opened "${entry.fileName}" in default Windows app`;
+  }
+
+  async revealInExplorer(entry: FileEntry): Promise<string> {
+    return `Revealed "${entry.fileName}" in Windows File Explorer`;
+  }
+
+  async openFolderPath(folderPath: string): Promise<string> {
+    return `Opened "${folderPath}" in Windows File Explorer`;
+  }
+
+  async pickFolder(title = "Choose a folder"): Promise<string | null> {
+    const picked = window.prompt(
+      `${title} (example: C:\\Users\\Frank\\OneDrive\\Documents\\Archive or G:\\My Drive\\Inbox):`,
+      "C:\\Users\\Frank\\OneDrive\\Documents\\Archive"
+    );
+    return picked && picked.trim() ? picked.trim() : null;
+  }
+
+  async renameEntry(entry: FileEntry, newName: string): Promise<RenameResult> {
+    const cleaned = newName.trim().replace(/[<>:"/\\|?*]/g, "-");
+    if (!cleaned) {
+      throw new Error("Filename cannot be empty");
+    }
+    const target = this.entries.find((e) => e.id === entry.id);
+    if (!target) {
+      throw new Error(`"${entry.fileName}" no longer exists`);
+    }
+    const newId = `entry-${cleaned.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+    target.fileName = cleaned;
+    target.relativePath = cleaned;
+    target.id = newId;
+    const dot = cleaned.lastIndexOf(".");
+    if (target.kind !== "folder" && dot > 0) {
+      target.extension = cleaned.slice(dot + 1).toUpperCase();
+    }
+    return { fileName: cleaned, newId };
   }
 
   async readFileBase64(_entry: FileEntry): Promise<string | null> {
@@ -368,11 +451,145 @@ export class MockDeskBackend implements DeskBackend {
     return `Moved "${entry.fileName}" into ${folderName}\\`;
   }
 
+  async transferToDestination(
+    entries: FileEntry[],
+    destPath: string,
+    mode: "move" | "copy",
+    asSubfolder?: string | null
+  ): Promise<TransferResult> {
+    const cleanDest = destPath.replace(/[\\/]+$/, "");
+    const effective = asSubfolder?.trim()
+      ? `${cleanDest}\\${asSubfolder.trim()}`
+      : cleanDest;
+    const destLabel = effective.split(/[\\/]/).filter(Boolean).pop() || effective;
+
+    const transferred: TransferRecord[] = entries.map((e) => {
+      const destFile = `${effective}\\${e.fileName}`;
+      if (mode === "move") {
+        this.archivedByDest.set(destFile, { ...e });
+      }
+      return {
+        sourcePath: `C:\\Users\\Frank\\OneDrive\\Desktop\\${e.fileName}`,
+        destPath: destFile,
+      };
+    });
+
+    if (mode === "move") {
+      const movedIds = new Set(entries.map((e) => e.id));
+      this.entries = this.entries.filter((e) => !movedIds.has(e.id));
+    }
+
+    const verb = mode === "copy" ? "Copied" : "Moved";
+    const message =
+      entries.length === 1
+        ? `${verb} "${entries[0].fileName}" to ${destLabel}`
+        : `${verb} ${entries.length} items to ${destLabel}`;
+    return { transferred, message };
+  }
+
+  async importExternalPaths(
+    sourcePaths: string[],
+    mode: "move" | "copy"
+  ): Promise<TransferResult> {
+    const transferred: TransferRecord[] = [];
+    for (const src of sourcePaths) {
+      const base = src.split(/[\\/]/).filter(Boolean).pop() || "Imported_File.txt";
+      const stamp = Date.now().toString(36);
+      const ext = base.includes(".") ? base.split(".").pop()!.toUpperCase() : "FILE";
+      this.entries.push({
+        id: `entry-import-${stamp}-${transferred.length}`,
+        fileName: base,
+        relativePath: base,
+        kind: "file",
+        extension: ext,
+        sizeBytes: 4096,
+        modifiedAtMs: Date.now(),
+        isCloudOnly: false,
+      });
+      transferred.push({
+        sourcePath: src,
+        destPath: `C:\\Users\\Frank\\OneDrive\\Desktop\\${base}`,
+      });
+    }
+    const verb = mode === "copy" ? "Copied" : "Moved";
+    return {
+      transferred,
+      message: `${verb} ${transferred.length} item(s) onto Desktop`,
+    };
+  }
+
+  async undoFileTransfer(records: TransferRecord[]): Promise<number> {
+    let restored = 0;
+    for (const rec of records) {
+      const entry = this.archivedByDest.get(rec.destPath);
+      if (entry && !this.entries.some((e) => e.id === entry.id)) {
+        this.entries.push(entry);
+        this.archivedByDest.delete(rec.destPath);
+        restored += 1;
+      }
+    }
+    return restored;
+  }
+
+  async clipboardSetFiles(entries: FileEntry[], cut: boolean): Promise<void> {
+    this.clipboard = {
+      entries: entries.map((e) => ({ ...e })),
+      cut,
+    };
+  }
+
+  async clipboardPasteFiles(): Promise<TransferResult> {
+    if (this.clipboard.entries.length === 0) {
+      throw new Error("No files on clipboard to paste");
+    }
+    const transferred: TransferRecord[] = [];
+    for (const item of this.clipboard.entries) {
+      if (this.clipboard.cut) {
+        transferred.push({
+          sourcePath: item.fileName,
+          destPath: item.fileName,
+        });
+      } else {
+        const dot = item.fileName.lastIndexOf(".");
+        const copyName =
+          dot > 0
+            ? `${item.fileName.slice(0, dot)} (2)${item.fileName.slice(dot)}`
+            : `${item.fileName} (2)`;
+        const copyId = `${item.id}-copy-${Date.now().toString(36)}`;
+        this.entries.push({
+          ...item,
+          id: copyId,
+          fileName: copyName,
+          relativePath: copyName,
+          modifiedAtMs: Date.now(),
+        });
+        transferred.push({
+          sourcePath: item.fileName,
+          destPath: copyName,
+        });
+      }
+    }
+    const verb = this.clipboard.cut ? "Moved" : "Copied";
+    if (this.clipboard.cut) {
+      this.clipboard = { entries: [], cut: false };
+    }
+    return {
+      transferred,
+      message: `${verb} ${transferred.length} item(s) onto Desktop`,
+    };
+  }
+
   async trashEntry(entry: FileEntry): Promise<void> {
     this.entries = this.entries.filter((e) => e.id !== entry.id);
   }
 
   async subscribeFsChanges(_onChange: () => void): Promise<() => void> {
+    return () => {};
+  }
+
+  async subscribeExternalFileDrop(
+    _onDrop: (paths: string[], position: { x: number; y: number }) => void
+  ): Promise<() => void> {
     return () => {};
   }
 }

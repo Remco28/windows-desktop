@@ -13,6 +13,8 @@ Built with **Tauri v2 (Rust)** + **React + TypeScript + Vite**.
 - **Filesystem-First & OneDrive Safe:** Operates directly on your Windows `Desktop` (including OneDrive Desktop) without triggering unwanted downloads of online-only cloud placeholders (`FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`). Double-clicking a real subfolder opens Windows File Explorer; double-clicking a file opens its default Windows app.
 - **Offset Stacks & Multi-Select:** Select multiple files with `Ctrl+Click`, `Shift+Click`, or lasso-drag, move them together, drop them straight onto an existing Stack, or press `G` to bundle them into a new Stack. Clicking once focuses a Stack so you can manually nudge peeking cards (or pull one out to detach) without disturbing their layer order.
 - **Stacks as Spaces (Tabs):** Double-click any Stack to open it in its own Chrome-style tab with an independent expanded canvas.
+- **Auto-Reveal Filing Cabinets (OneDrive, Google Drive & WSL):** Pin any frequently visited destination folder (local NTFS, OneDrive, Google Drive `G:\`, or WSL `\\wsl.localhost\...`) via the top-bar **Cabinets** popover. While idle, your Desk stays 100% unobstructed; the instant you drag a card, multi-selection, or Stack, tactile Filing Cabinets with labels above each drawer peek up from the bottom edge. Drop to move files flat (default), hold `Ctrl` to copy, or hold `Shift` on a Stack to move it wrapped in a subfolder named after the Stack—with cross-volume safety and 1-click **Undo Move**.
+- **Native Windows File Operations & Explorer Interop:** Real Windows `CF_HDROP` clipboard (`Ctrl+C`, `Ctrl+X`, `Ctrl+V`) works bidirectionally with Windows File Explorer, plus inline `F2` rename, **Show in File Explorer**, **Move/Copy to Folder…**, and native drag-in from File Explorer onto the Desk.
 - **Unsorted Drawer & Zero-Overlap Tabletop:** On cluttered desktops (30–100+ files), recent items stay neatly spaced on your Desk with zero overlap while older backlog tucks quietly into the off-table **Unsorted Drawer** (nothing moves on disk). Includes 1-click **Sweep >30d to Drawer**, age/type sorting, and automatic pileup recovery.
 - **Rapid Triage Mode ("Inbox Zero" for Desktop):** Step through cluttered files one crisp preview at a time (including PDF pages) with instant hotkeys (`1`–`9` to assign to a Stack, 1-click filing into real Desktop folders, `K` Keep on Desk, `S` Skip, `Del` Recycle Bin).
 - **Zero-API-Key AI Stack Organizer:** Copies only filenames, types, and ages into a prompt for ChatGPT or Claude, previews the proposed virtual Stacks, and applies them with full `Ctrl+Z` undo.
@@ -31,6 +33,9 @@ Built with **Tauri v2 (Rust)** + **React + TypeScript + Vite**.
 | Peek selected Card | `Space` |
 | Close Peek / Popover / Unfocus / Clear Selection | `Esc` |
 | Multi-select Cards | `Ctrl+Click` / `Shift+Click` / Lasso / `Ctrl+A` |
+| Copy / Cut / Paste Files (Windows Explorer clipboard) | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` |
+| Rename selected Card or focused Stack | `F2` |
+| Drop onto Filing Cabinet: Move flat / Copy / Stack as Subfolder | Drop / `Ctrl`+Drop / `Shift`+Drop |
 | Group selected Cards into Stack | `G` |
 | Bring Forward / Send Backward (inside Stack or on Desk) | `]` / `[` |
 | Bring to Front / Send to Back | `Ctrl+]` / `Ctrl+[` |

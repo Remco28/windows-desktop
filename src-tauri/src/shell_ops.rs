@@ -36,3 +36,30 @@ pub fn trash_entry(path: &Path) -> Result<(), String> {
     }
     trash::delete(path).map_err(|e| format!("Failed moving item to Recycle Bin: {e}"))
 }
+
+pub fn reveal_in_explorer(path: &Path) -> Result<String, String> {
+    if !path.exists() {
+        return Err(format!("Path no longer exists: {}", path.display()));
+    }
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg(format!("/select,{}", path.display()))
+            .spawn()
+            .map_err(|e| format!("Failed opening File Explorer: {e}"))?;
+        return Ok("Revealed in Windows File Explorer".to_string());
+    }
+    #[cfg(not(windows))]
+    {
+        let target = path.parent().unwrap_or(path);
+        open::that_detached(target).map_err(|e| format!("Failed revealing file: {e}"))?;
+        Ok("Revealed in file manager".to_string())
+    }
+}
+
+pub fn open_folder_path(folder_path: &Path) -> Result<String, String> {
+    if !folder_path.is_dir() {
+        return Err(format!("Folder is unavailable: {}", folder_path.display()));
+    }
+    open_entry_external(folder_path, true)
+}

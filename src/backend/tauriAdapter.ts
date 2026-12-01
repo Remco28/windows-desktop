@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import type { DeskTheme } from "../theme/schema";
 import type { DeskBackend } from "./adapter";
 import type {
@@ -8,6 +10,9 @@ import type {
   DeskSnapshot,
   FileEntry,
   LegacyDeskMetadataV1,
+  RenameResult,
+  TransferRecord,
+  TransferResult,
 } from "./types";
 
 interface RustDeskSnapshotDto {
@@ -52,6 +57,7 @@ export class TauriDeskBackend implements DeskBackend {
       customDeskPath: loaded.customDeskPath ?? null,
       cardDensity: loaded.cardDensity || "compact",
       windowBounds: loaded.windowBounds ?? null,
+      pinnedCabinets: Array.isArray(loaded.pinnedCabinets) ? loaded.pinnedCabinets : [],
     };
   }
 
@@ -63,6 +69,35 @@ export class TauriDeskBackend implements DeskBackend {
     return invoke<string>("open_entry", {
       relativePath: entry.relativePath,
       isFolder: entry.kind === "folder",
+    });
+  }
+
+  async revealInExplorer(entry: FileEntry): Promise<string> {
+    return invoke<string>("reveal_in_explorer", {
+      relativePath: entry.relativePath,
+    });
+  }
+
+  async openFolderPath(folderPath: string): Promise<string> {
+    return invoke<string>("open_folder_path", { folderPath });
+  }
+
+  async pickFolder(title = "Choose a folder"): Promise<string | null> {
+    const selected = await openDialog({
+      directory: true,
+      multiple: false,
+      title,
+    });
+    if (typeof selected === "string" && selected.trim()) {
+      return selected;
+    }
+    return null;
+  }
+
+  async renameEntry(entry: FileEntry, newName: string): Promise<RenameResult> {
+    return invoke<RenameResult>("rename_entry", {
+      relativePath: entry.relativePath,
+      newName,
     });
   }
 
@@ -105,6 +140,45 @@ export class TauriDeskBackend implements DeskBackend {
     });
   }
 
+  async transferToDestination(
+    entries: FileEntry[],
+    destPath: string,
+    mode: "move" | "copy",
+    asSubfolder?: string | null
+  ): Promise<TransferResult> {
+    return invoke<TransferResult>("transfer_to_destination", {
+      relativePaths: entries.map((e) => e.relativePath),
+      destPath,
+      mode,
+      asSubfolder: asSubfolder ?? null,
+    });
+  }
+
+  async importExternalPaths(
+    sourcePaths: string[],
+    mode: "move" | "copy"
+  ): Promise<TransferResult> {
+    return invoke<TransferResult>("import_external_paths", {
+      sourcePaths,
+      mode,
+    });
+  }
+
+  async undoFileTransfer(records: TransferRecord[]): Promise<number> {
+    return invoke<number>("undo_file_transfer", { records });
+  }
+
+  async clipboardSetFiles(entries: FileEntry[], cut: boolean): Promise<void> {
+    await invoke("clipboard_set_files", {
+      relativePaths: entries.map((e) => e.relativePath),
+      cut,
+    });
+  }
+
+  async clipboardPasteFiles(): Promise<TransferResult> {
+    return invoke<TransferResult>("clipboard_paste_files");
+  }
+
   async trashEntry(entry: FileEntry): Promise<void> {
     await invoke("trash_entry", { relativePath: entry.relativePath });
   }
@@ -112,6 +186,20 @@ export class TauriDeskBackend implements DeskBackend {
   async subscribeFsChanges(onChange: () => void): Promise<() => void> {
     const unlisten = await listen("desk-fs-changed", () => {
       onChange();
+    });
+    return unlisten;
+  }
+
+  async subscribeExternalFileDrop(
+    onDrop: (paths: string[], position: { x: number; y: number }) => void
+  ): Promise<() => void> {
+    const unlisten = await getCurrentWebview().onDragDropEvent((event) => {
+      if (event.payload.type === "drop" && event.payload.paths.length > 0) {
+        onDrop(event.payload.paths, {
+          x: event.payload.position.x,
+          y: event.payload.position.y,
+        });
+      }
     });
     return unlisten;
   }

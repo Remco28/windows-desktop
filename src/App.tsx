@@ -9,6 +9,7 @@ import {
 } from "react";
 import {
   AlarmClock,
+  Archive,
   ArrowLeft,
   Clock,
   Eye,
@@ -30,13 +31,17 @@ import {
   type DeskMetadata,
   type DeskSnapshot,
   type FileEntry,
+  type PinnedCabinet,
   type StackData,
   type StackMemberLayout,
+  type TransferRecord,
 } from "./backend/types";
 import { AiOrganizeModal } from "./components/AiOrganizeModal";
+import { CabinetsPopover } from "./components/CabinetsPopover";
 import { CardItem } from "./components/CardItem";
 import { ContextMenu, type ContextMenuRow } from "./components/ContextMenu";
 import { DrawerPanel } from "./components/DrawerPanel";
+import { FilingCabinetBar } from "./components/FilingCabinetBar";
 import { PeekModal } from "./components/PeekModal";
 import { SettingsPopover } from "./components/SettingsPopover";
 import { SnoozePickerModal, SnoozedDrawer } from "./components/SnoozePopover";
@@ -85,6 +90,8 @@ import {
   reconcileEntriesWithMetadata,
   redoHistory,
   removeCardFromDesk,
+  removeCardsFromDesk,
+  renameCardIdInMetadata,
   renameStack,
   reorderDeskObjectZ,
   reorderStackMemberZ,
@@ -155,6 +162,8 @@ export function App() {
     label: string;
   } | null>(null);
   const [entries, setEntries] = useState<FileEntry[]>([]);
+  const entriesRef = useRef<FileEntry[]>(entries);
+  entriesRef.current = entries;
   const [history, setHistory] = useState<DeskHistory | null>(null);
   const historyRef = useRef<DeskHistory | null>(null);
   historyRef.current = history;
@@ -165,39 +174,53 @@ export function App() {
     customDeskPath: null,
     cardDensity: "compact",
     windowBounds: null,
+    pinnedCabinets: [],
   });
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
   const [pdfThumbMap, setPdfThumbMap] = useState<Record<string, string>>({});
 
   const [themeOpen, setThemeOpen] = useState(false);
   const [snoozedOpen, setSnoozedOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [cabinetsOpen, setCabinetsOpen] = useState(false);
   const [triageOpen, setTriageOpen] = useState(false);
   const [aiOrganizeOpen, setAiOrganizeOpen] = useState(false);
   const [snoozePickerStackId, setSnoozePickerStackId] = useState<string | null>(null);
   const [peekCardId, setPeekCardId] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{
+    message: string;
+    undoRecords?: TransferRecord[];
+  } | null>(null);
 
   // Chrome-style Stack Tabs
   const [activeTab, setActiveTab] = useState<"desk" | string>("desk");
   const [openTabs, setOpenTabs] = useState<string[]>([]);
 
-  // Selection, focus & inline editing
+  // Selection, focus, clipboard & inline editing
   const [focusedStackId, setFocusedStackId] = useState<string | null>(null);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [selectedMulti, setSelectedMulti] = useState<Set<string>>(() => new Set());
+  const [cutCardIds, setCutCardIds] = useState<Set<string>>(() => new Set());
   const selectionAnchorRef = useRef<string | null>(null);
   const [editingStackId, setEditingStackId] = useState<string | null>(null);
   const [editingNoteCardId, setEditingNoteCardId] = useState<string | null>(null);
+  const [renamingCardId, setRenamingCardId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
 
-  // Live drag visuals
+  // Live drag visuals & Filing Cabinet dock state
   const [draggingCardIds, setDraggingCardIds] = useState<Set<string>>(() => new Set());
   const [draggingStackId, setDraggingStackId] = useState<string | null>(null);
   const [nudgingCardId, setNudgingCardId] = useState<string | null>(null);
   const [detachReadyCardId, setDetachReadyCardId] = useState<string | null>(null);
   const [mergeReadyCardId, setMergeReadyCardId] = useState<string | null>(null);
   const [dropTargetStackId, setDropTargetStackId] = useState<string | null>(null);
+  const [activeCabinetId, setActiveCabinetId] = useState<string | null>(null);
+  const [dragModifiers, setDragModifiers] = useState<{ ctrl: boolean; shift: boolean }>({
+    ctrl: false,
+    shift: false,
+  });
   const [lassoRect, setLassoRect] = useState<LassoRect | null>(null);
 
   const dims = CARD_DENSITY_DIMENSIONS[settings.cardDensity] ?? CARD_DENSITY_DIMENSIONS.compact;
@@ -281,9 +304,9 @@ export function App() {
       }
       const totalTucked = tuckedToDrawer + recoveredToDrawer;
       if (totalTucked > 0) {
-        setToast(
-          `Kept recent items on your Desk and tucked ${totalTucked} older items into the Drawer`
-        );
+        setToast({
+          message: `Kept recent items on your Desk and tucked ${totalTucked} older items into the Drawer`,
+        });
       }
     });
     return () => {
@@ -348,13 +371,14 @@ export function App() {
           setHistory((prev) => (prev ? replaceMetadata(prev, res.metadata) : prev));
           void backend.saveDeskMetadata(fresh.deskId, res.metadata);
           if (res.addedCount > 0) {
-            setToast(
-              res.addedToDrawerCount > 0
-                ? `${res.addedCount} new file(s) arrived (${res.addedToDrawerCount} placed in Drawer — Desk full)`
-                : res.addedCount === 1
-                  ? "New file landed near the center of Desk"
-                  : `${res.addedCount} new files landed near the center of Desk`
-            );
+            setToast({
+              message:
+                res.addedToDrawerCount > 0
+                  ? `${res.addedCount} new file(s) arrived (${res.addedToDrawerCount} placed in Drawer — Desk full)`
+                  : res.addedCount === 1
+                    ? "New file landed near the center of Desk"
+                    : `${res.addedCount} new files landed near the center of Desk`,
+            });
           }
         }
       })
@@ -375,13 +399,74 @@ export function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const id = window.setTimeout(() => setToast(null), 2600);
+    const durationMs = toast.undoRecords && toast.undoRecords.length > 0 ? 5500 : 2600;
+    const id = window.setTimeout(() => setToast(null), durationMs);
     return () => window.clearTimeout(id);
   }, [toast]);
 
-  const notify = useCallback((message: string) => {
-    setToast(message);
+  const notify = useCallback((message: string, undoRecords?: TransferRecord[]) => {
+    setToast({ message, undoRecords });
   }, []);
+
+  const refreshDeskSnapshot = useCallback(async () => {
+    const fresh = await backend.loadDefaultDesk();
+    setEntries(fresh.entries);
+    const currentMeta = historyRef.current?.present;
+    if (!currentMeta) return;
+    const res = reconcileEntriesWithMetadata(
+      currentMeta,
+      fresh.entries.map((e) => e.id),
+      viewportRef.current,
+      dimsRef.current
+    );
+    setHistory((prev) => (prev ? replaceMetadata(prev, res.metadata) : prev));
+    void backend.saveDeskMetadata(fresh.deskId, res.metadata);
+  }, [backend]);
+
+  // Native drag-in from Windows File Explorer onto the Desk window
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let active = true;
+    backend
+      .subscribeExternalFileDrop(async (paths) => {
+        if (!active || paths.length === 0) return;
+        try {
+          const res = await backend.importExternalPaths(paths, "copy");
+          await refreshDeskSnapshot();
+          notify(res.message);
+        } catch (err) {
+          notify(err instanceof Error ? err.message : "Could not import dropped files");
+        }
+      })
+      .then((fn) => {
+        if (active) unlisten = fn;
+        else fn();
+      });
+
+    return () => {
+      active = false;
+      if (unlisten) unlisten();
+    };
+  }, [backend, notify, refreshDeskSnapshot]);
+
+  // Keep Ctrl/Shift Filing Cabinet cues live even if user holds/releases keys while hovering still
+  const isDraggingAny =
+    draggingCardIds.size > 0 || draggingStackId !== null || nudgingCardId !== null;
+  useEffect(() => {
+    if (!isDraggingAny) {
+      setDragModifiers({ ctrl: false, shift: false });
+      return;
+    }
+    function syncMods(e: KeyboardEvent) {
+      setDragModifiers({ ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey });
+    }
+    window.addEventListener("keydown", syncMods);
+    window.addEventListener("keyup", syncMods);
+    return () => {
+      window.removeEventListener("keydown", syncMods);
+      window.removeEventListener("keyup", syncMods);
+    };
+  }, [isDraggingAny]);
 
   const persist = useCallback(
     (nextMeta: DeskMetadata) => {
@@ -516,6 +601,56 @@ export function App() {
     [activeTab, commitMetadata, focusedStackId, metadata, selectedCardId]
   );
 
+  const handleCopyOrCutSelected = useCallback(
+    async (cut: boolean, explicitEntries?: FileEntry[]) => {
+      const curEntries = entriesRef.current;
+      const byId = new Map(curEntries.map((e) => [e.id, e]));
+      let targets: FileEntry[] = [];
+      if (explicitEntries && explicitEntries.length > 0) {
+        targets = explicitEntries;
+      } else if (selectedMulti.size > 0) {
+        targets = Array.from(selectedMulti)
+          .map((id) => byId.get(id))
+          .filter((e): e is FileEntry => Boolean(e));
+      } else if (selectedCardId) {
+        const one = byId.get(selectedCardId);
+        if (one) targets = [one];
+      } else if (focusedStackId && metadata) {
+        const st = metadata.stacks.find((s) => s.id === focusedStackId);
+        if (st) {
+          targets = st.members
+            .map((m) => byId.get(m.cardId))
+            .filter((e): e is FileEntry => Boolean(e));
+        }
+      }
+      if (targets.length === 0) return;
+
+      try {
+        await backend.clipboardSetFiles(targets, cut);
+        setCutCardIds(cut ? new Set(targets.map((t) => t.id)) : new Set());
+        notify(
+          cut
+            ? `Cut ${targets.length === 1 ? `"${targets[0].fileName}"` : `${targets.length} items`} — paste in File Explorer or another folder`
+            : `Copied ${targets.length === 1 ? `"${targets[0].fileName}"` : `${targets.length} items`} to Windows clipboard`
+        );
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "Could not access Windows clipboard");
+      }
+    },
+    [backend, focusedStackId, metadata, notify, selectedCardId, selectedMulti]
+  );
+
+  const handlePasteFiles = useCallback(async () => {
+    try {
+      const res = await backend.clipboardPasteFiles();
+      setCutCardIds(new Set());
+      await refreshDeskSnapshot();
+      notify(res.message);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Nothing to paste from Windows clipboard");
+    }
+  }, [backend, notify, refreshDeskSnapshot]);
+
   // Global keyboard shortcuts
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -534,6 +669,47 @@ export function App() {
         } else {
           notify("Select a card, then press Space to Peek");
         }
+        return;
+      }
+
+      if (e.key === "F2" && !mod) {
+        e.preventDefault();
+        const targetCardId =
+          selectedCardId ?? (selectedMulti.size === 1 ? Array.from(selectedMulti)[0] : null);
+        if (targetCardId) {
+          const entry = entriesRef.current.find((item) => item.id === targetCardId);
+          if (entry) {
+            if (entry.kind === "note") {
+              setEditingNoteCardId(entry.id);
+            } else {
+              setRenamingCardId(entry.id);
+            }
+          }
+        } else if (focusedStackId) {
+          setEditingStackId(focusedStackId);
+        }
+        return;
+      }
+
+      if (mod && e.key.toLowerCase() === "c") {
+        if (selectedCardId || selectedMulti.size > 0 || focusedStackId) {
+          e.preventDefault();
+          void handleCopyOrCutSelected(false);
+        }
+        return;
+      }
+
+      if (mod && e.key.toLowerCase() === "x") {
+        if (selectedCardId || selectedMulti.size > 0 || focusedStackId) {
+          e.preventDefault();
+          void handleCopyOrCutSelected(true);
+        }
+        return;
+      }
+
+      if (mod && e.key.toLowerCase() === "v") {
+        e.preventDefault();
+        void handlePasteFiles();
         return;
       }
 
@@ -589,12 +765,14 @@ export function App() {
         else if (peekCardId) setPeekCardId(null);
         else if (snoozePickerStackId) setSnoozePickerStackId(null);
         else if (contextMenu) setContextMenu(null);
-        else if (themeOpen || snoozedOpen || settingsOpen || drawerOpen) {
+        else if (themeOpen || snoozedOpen || settingsOpen || drawerOpen || cabinetsOpen) {
           setThemeOpen(false);
           setSnoozedOpen(false);
           setSettingsOpen(false);
           setDrawerOpen(false);
-        } else if (editingNoteCardId) setEditingNoteCardId(null);
+          setCabinetsOpen(false);
+        } else if (renamingCardId) setRenamingCardId(null);
+        else if (editingNoteCardId) setEditingNoteCardId(null);
         else if (editingStackId) setEditingStackId(null);
         else if (focusedStackId) {
           setFocusedStackId(null);
@@ -602,6 +780,8 @@ export function App() {
         } else if (selectedCardId || selectedMulti.size > 0) {
           setSelectedCardId(null);
           setSelectedMulti(new Set());
+        } else if (cutCardIds.size > 0) {
+          setCutCardIds(new Set());
         }
       }
     }
@@ -611,19 +791,24 @@ export function App() {
   }, [
     activeTab,
     aiOrganizeOpen,
+    cabinetsOpen,
     closeStackTab,
     contextMenu,
+    cutCardIds.size,
     drawerOpen,
     editingNoteCardId,
     editingStackId,
     focusedStackId,
+    handleCopyOrCutSelected,
     handleGroupSelected,
+    handlePasteFiles,
     handleRedo,
     handleReorderCurrentSelection,
     handleUndo,
     metadata,
     notify,
     peekCardId,
+    renamingCardId,
     selectedCardId,
     selectedMulti,
     settingsOpen,
@@ -816,6 +1001,228 @@ export function App() {
     }
   }
 
+  async function handleCommitRename(entry: FileEntry, nextNameRaw: string) {
+    setRenamingCardId(null);
+    const trimmed = nextNameRaw.trim();
+    if (!trimmed || trimmed === entry.fileName) return;
+    try {
+      const res = await backend.renameEntry(entry, trimmed);
+      const dot = res.fileName.lastIndexOf(".");
+      const nextExt =
+        entry.kind === "folder"
+          ? "DIR"
+          : dot > 0
+            ? res.fileName.slice(dot + 1).toUpperCase()
+            : entry.extension;
+
+      setEntries((prev) =>
+        prev.map((item) =>
+          item.id === entry.id
+            ? {
+                ...item,
+                id: res.newId,
+                fileName: res.fileName,
+                relativePath: res.fileName,
+                extension: nextExt,
+              }
+            : item
+        )
+      );
+      commitMetadata((m) => renameCardIdInMetadata(m, entry.id, res.newId));
+      if (selectedCardId === entry.id) setSelectedCardId(res.newId);
+      if (selectedMulti.has(entry.id)) {
+        setSelectedMulti((prev) => {
+          const next = new Set(prev);
+          next.delete(entry.id);
+          next.add(res.newId);
+          return next;
+        });
+      }
+      notify(`Renamed to "${res.fileName}"`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Could not rename item");
+    }
+  }
+
+  async function handleRevealInExplorer(entry: FileEntry) {
+    try {
+      notify(await backend.revealInExplorer(entry));
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Could not open File Explorer");
+    }
+  }
+
+  async function handleTransferEntries(
+    targetEntries: FileEntry[],
+    destPath: string,
+    mode: "move" | "copy",
+    asSubfolder?: string | null,
+    sourceStackId?: string | null
+  ) {
+    if (targetEntries.length === 0) return;
+    try {
+      const res = await backend.transferToDestination(
+        targetEntries,
+        destPath,
+        mode,
+        asSubfolder ?? null
+      );
+      if (mode === "move") {
+        const movedIds = targetEntries.map((e) => e.id);
+        const movedSet = new Set(movedIds);
+        setEntries((prev) => prev.filter((e) => !movedSet.has(e.id)));
+        commitMetadata((prev) =>
+          removeCardsFromDesk(prev, movedIds, viewportRef.current, dimsRef.current)
+        );
+        if (sourceStackId) {
+          closeStackTab(sourceStackId);
+          if (focusedStackId === sourceStackId) setFocusedStackId(null);
+        }
+        if (selectedCardId && movedSet.has(selectedCardId)) setSelectedCardId(null);
+        setSelectedMulti((prev) => {
+          const next = new Set(prev);
+          for (const id of movedIds) next.delete(id);
+          return next;
+        });
+        setCutCardIds(new Set());
+        notify(res.message, res.transferred);
+      } else {
+        notify(res.message);
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "File transfer failed");
+    }
+  }
+
+  async function handleUndoFileTransfer(records: TransferRecord[]) {
+    setToast(null);
+    try {
+      const restored = await backend.undoFileTransfer(records);
+      await refreshDeskSnapshot();
+      notify(
+        restored === 1
+          ? "Restored 1 item back to Desktop"
+          : `Restored ${restored} items back to Desktop`
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Could not undo file move");
+    }
+  }
+
+  async function handlePickFolderAndTransfer(
+    targetEntries: FileEntry[],
+    mode: "move" | "copy",
+    asSubfolder?: string | null,
+    sourceStackId?: string | null
+  ) {
+    const title =
+      mode === "copy"
+        ? "Choose folder to copy into"
+        : asSubfolder
+          ? `Choose destination for "${asSubfolder}" folder`
+          : "Choose folder to move into";
+    const destPath = await backend.pickFolder(title);
+    if (!destPath) return;
+    await handleTransferEntries(targetEntries, destPath, mode, asSubfolder, sourceStackId);
+  }
+
+  async function savePinnedCabinets(nextCabinets: PinnedCabinet[], message?: string) {
+    const nextSettings: AppSettings = {
+      ...settingsRef.current,
+      pinnedCabinets: nextCabinets,
+    };
+    try {
+      await backend.saveSettings(nextSettings);
+      setSettings(nextSettings);
+      if (message) notify(message);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Could not save Filing Cabinets");
+    }
+  }
+
+  async function handlePickAndAddCabinet() {
+    const folderPath = await backend.pickFolder("Pin a folder as a Filing Cabinet");
+    if (!folderPath) return;
+    const derivedLabel =
+      folderPath.split(/[\\/]/).filter(Boolean).pop() || "Folder";
+    const existing = settingsRef.current.pinnedCabinets;
+    const color =
+      activeTheme.stackPalette[existing.length % activeTheme.stackPalette.length] ??
+      DEFAULT_STACK_PALETTE[0];
+    const nextCab: PinnedCabinet = {
+      id: `cab-${Date.now().toString(36)}`,
+      label: derivedLabel,
+      path: folderPath,
+      color,
+    };
+    await savePinnedCabinets([...existing, nextCab], `Pinned "${derivedLabel}" to Filing Cabinets`);
+  }
+
+  function handleAddManualCabinet(folderPath: string, label: string) {
+    const existing = settingsRef.current.pinnedCabinets;
+    const color =
+      activeTheme.stackPalette[existing.length % activeTheme.stackPalette.length] ??
+      DEFAULT_STACK_PALETTE[0];
+    const nextCab: PinnedCabinet = {
+      id: `cab-${Date.now().toString(36)}`,
+      label,
+      path: folderPath,
+      color,
+    };
+    void savePinnedCabinets([...existing, nextCab], `Pinned "${label}" to Filing Cabinets`);
+  }
+
+  function handleRenameCabinet(cabinetId: string, label: string) {
+    const next = settingsRef.current.pinnedCabinets.map((c) =>
+      c.id === cabinetId ? { ...c, label } : c
+    );
+    void savePinnedCabinets(next, `Renamed cabinet to "${label}"`);
+  }
+
+  function handleCycleCabinetColor(cabinetId: string) {
+    const palette = activeTheme.stackPalette;
+    const next = settingsRef.current.pinnedCabinets.map((c) => {
+      if (c.id !== cabinetId) return c;
+      const idx = palette.indexOf(c.color);
+      const nextColor = palette[(idx + 1) % palette.length] ?? DEFAULT_STACK_PALETTE[0];
+      return { ...c, color: nextColor };
+    });
+    void savePinnedCabinets(next);
+  }
+
+  function handleRemoveCabinet(cabinetId: string) {
+    const cab = settingsRef.current.pinnedCabinets.find((c) => c.id === cabinetId);
+    const next = settingsRef.current.pinnedCabinets.filter((c) => c.id !== cabinetId);
+    void savePinnedCabinets(next, cab ? `Unpinned "${cab.label}"` : "Unpinned cabinet");
+  }
+
+  async function handleOpenCabinet(cabinet: PinnedCabinet) {
+    try {
+      notify(await backend.openFolderPath(cabinet.path));
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Could not open folder");
+    }
+  }
+
+  function hitTestCabinet(clientX: number, clientY: number): string | null {
+    const canvasEl = canvasRef.current;
+    if (!canvasEl || settingsRef.current.pinnedCabinets.length === 0) return null;
+    const tiles = canvasEl.querySelectorAll<HTMLElement>("[data-cabinet-id]");
+    for (const el of tiles) {
+      const r = el.getBoundingClientRect();
+      // Slightly generous vertical hit area (+14px above) so hovering the label tab triggers effortlessly
+      if (
+        clientX >= r.left - 4 &&
+        clientX <= r.right + 4 &&
+        clientY >= r.top - 14 &&
+        clientY <= r.bottom + 8
+      ) {
+        return el.dataset.cabinetId ?? null;
+      }
+    }
+    return null;
+  }
+
   function handleApplyAiPlan(plan: AiStackPlan) {
     let stacksCreated = 0;
     let filesGrouped = 0;
@@ -871,8 +1278,10 @@ export function App() {
     setThemeOpen(false);
     setSnoozedOpen(false);
     setSettingsOpen(false);
+    setCabinetsOpen(false);
     setEditingStackId(null);
     setEditingNoteCardId(null);
+    setRenamingCardId(null);
     setFocusedStackId(null);
 
     const startMeta = historyRef.current.present;
@@ -943,6 +1352,7 @@ export function App() {
     let currentHoverCardId: string | null = null;
     let readyMergeId: string | null = null;
     let activeDropStackId: string | null = null;
+    let hoveredCabinetId: string | null = null;
     let lastLeadPx = { x: leadInit.x, y: leadInit.y };
 
     function clearHoverState() {
@@ -953,8 +1363,10 @@ export function App() {
       currentHoverCardId = null;
       readyMergeId = null;
       activeDropStackId = null;
+      hoveredCabinetId = null;
       setMergeReadyCardId(null);
       setDropTargetStackId(null);
+      setActiveCabinetId(null);
     }
 
     function onMove(ev: PointerEvent) {
@@ -965,6 +1377,8 @@ export function App() {
         setDraggingCardIds(new Set(activeIds));
       }
       if (!moved) return;
+
+      setDragModifiers({ ctrl: ev.ctrlKey || ev.metaKey, shift: ev.shiftKey });
 
       const curVp = viewportRef.current;
       const batchNorm: Record<string, { x: number; y: number }> = {};
@@ -984,6 +1398,21 @@ export function App() {
         previewMetadata((prev) => moveLooseCard(prev, entry.id, p.x, p.y));
       } else {
         previewMetadata((prev) => moveLooseCardsBatch(prev, batchNorm));
+      }
+
+      // 0. Check auto-reveal Filing Cabinets FIRST so dropping into a cabinet never triggers card/stack merge
+      const hitCabId = hitTestCabinet(ev.clientX, ev.clientY);
+      if (hitCabId) {
+        if (hoveredCabinetId !== hitCabId) {
+          clearHoverState();
+          hoveredCabinetId = hitCabId;
+          setActiveCabinetId(hitCabId);
+        }
+        return;
+      }
+      if (hoveredCabinetId) {
+        hoveredCabinetId = null;
+        setActiveCabinetId(null);
       }
 
       const canvasEl = canvasRef.current;
@@ -1063,11 +1492,12 @@ export function App() {
       if (currentHoverCardId || activeDropStackId) clearHoverState();
     }
 
-    function onUp() {
+    function onUp(ev: PointerEvent) {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       setDraggingCardIds(new Set());
 
+      const finalCabinetId = hoveredCabinetId;
       const finalDropStackId = activeDropStackId;
       const finalMergeId = readyMergeId;
       clearHoverState();
@@ -1076,6 +1506,21 @@ export function App() {
         if (lifted !== startMeta) persist(lifted);
         if (entry.kind === "note" && !(entry.previewText && entry.previewText.trim())) {
           setEditingNoteCardId(entry.id);
+        }
+        return;
+      }
+
+      // Case 0: Dropped single OR multi-selected cards into a Pinned Filing Cabinet
+      if (finalCabinetId) {
+        const cabinet = settingsRef.current.pinnedCabinets.find((c) => c.id === finalCabinetId);
+        // Snap Desk metadata back to start position before executing move/copy
+        previewMetadata(() => startMeta);
+        if (cabinet) {
+          const targetEntries = activeIds
+            .map((id) => entryMap.get(id))
+            .filter((item): item is FileEntry => Boolean(item));
+          const mode: "move" | "copy" = ev.ctrlKey || ev.metaKey ? "copy" : "move";
+          void handleTransferEntries(targetEntries, cabinet.path, mode, null);
         }
         return;
       }
@@ -1177,6 +1622,8 @@ export function App() {
     setThemeOpen(false);
     setSnoozedOpen(false);
     setSettingsOpen(false);
+    setCabinetsOpen(false);
+    setRenamingCardId(null);
     setSelectedMulti(new Set());
 
     const startMeta = historyRef.current.present;
@@ -1188,6 +1635,7 @@ export function App() {
     const startY = e.clientY;
     let moved = false;
     let mergeTargetStackId: string | null = null;
+    let hoveredCabinetId: string | null = null;
 
     const lifted = bringStackToFront(startMeta, stack.id);
     if (lifted !== startMeta) previewMetadata(() => lifted);
@@ -1201,11 +1649,31 @@ export function App() {
       }
       if (!moved) return;
 
+      setDragModifiers({ ctrl: ev.ctrlKey || ev.metaKey, shift: ev.shiftKey });
+
       const vp = viewportRef.current;
       const nextPxX = clamp(origPx.x + dx, 12, Math.max(12, vp.width - fp.width - 12));
       const nextPxY = clamp(origPx.y + dy, 40, Math.max(40, vp.height - fp.height - 12));
       const nextNorm = stackPxToNorm(nextPxX, nextPxY, stack, vp, curDims);
       previewMetadata((prev) => moveStack(prev, stack.id, nextNorm.x, nextNorm.y));
+
+      // Check auto-reveal Filing Cabinets FIRST
+      const hitCabId = hitTestCabinet(ev.clientX, ev.clientY);
+      if (hitCabId) {
+        if (mergeTargetStackId) {
+          mergeTargetStackId = null;
+          setDropTargetStackId(null);
+        }
+        if (hoveredCabinetId !== hitCabId) {
+          hoveredCabinetId = hitCabId;
+          setActiveCabinetId(hitCabId);
+        }
+        return;
+      }
+      if (hoveredCabinetId) {
+        hoveredCabinetId = null;
+        setActiveCabinetId(null);
+      }
 
       // Allow dragging one Stack onto another Stack to merge them cleanly
       const canvasEl = canvasRef.current;
@@ -1238,12 +1706,15 @@ export function App() {
       }
     }
 
-    function onUp() {
+    function onUp(ev: PointerEvent) {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       setDraggingStackId(null);
+      const finalCabinetId = hoveredCabinetId;
       const finalMergeTarget = mergeTargetStackId;
+      hoveredCabinetId = null;
       mergeTargetStackId = null;
+      setActiveCabinetId(null);
       setDropTargetStackId(null);
 
       if (!moved) {
@@ -1251,6 +1722,21 @@ export function App() {
         const topMember = [...stack.members].sort((a, b) => b.zIndex - a.zIndex)[0];
         setSelectedCardId(topMember?.cardId ?? null);
         if (lifted !== startMeta) persist(lifted);
+        return;
+      }
+
+      // Dropped entire Stack onto a Pinned Filing Cabinet
+      if (finalCabinetId) {
+        const cabinet = settingsRef.current.pinnedCabinets.find((c) => c.id === finalCabinetId);
+        previewMetadata(() => startMeta);
+        if (cabinet) {
+          const stackEntries = stack.members
+            .map((m) => entryMap.get(m.cardId))
+            .filter((item): item is FileEntry => Boolean(item));
+          const mode: "move" | "copy" = ev.ctrlKey || ev.metaKey ? "copy" : "move";
+          const asSubfolder = ev.shiftKey ? stack.label : null;
+          void handleTransferEntries(stackEntries, cabinet.path, mode, asSubfolder, stack.id);
+        }
         return;
       }
 
@@ -1294,6 +1780,8 @@ export function App() {
     setThemeOpen(false);
     setSnoozedOpen(false);
     setSettingsOpen(false);
+    setCabinetsOpen(false);
+    setRenamingCardId(null);
     setSelectedCardId(member.cardId);
 
     const startMeta = historyRef.current.present;
@@ -1304,6 +1792,7 @@ export function App() {
     let moved = false;
     let lastDx = origDx;
     let lastDy = origDy;
+    let hoveredCabinetId: string | null = null;
 
     function onMove(ev: PointerEvent) {
       const dx = ev.clientX - startX;
@@ -1314,9 +1803,18 @@ export function App() {
       }
       if (!moved) return;
 
+      setDragModifiers({ ctrl: ev.ctrlKey || ev.metaKey, shift: ev.shiftKey });
+
       lastDx = origDx + dx;
       lastDy = origDy + dy;
-      const willDetach = Math.hypot(lastDx, lastDy) > PULL_OUT_THRESHOLD;
+
+      const hitCabId = hitTestCabinet(ev.clientX, ev.clientY);
+      if (hitCabId !== hoveredCabinetId) {
+        hoveredCabinetId = hitCabId;
+        setActiveCabinetId(hitCabId);
+      }
+
+      const willDetach = !hitCabId && Math.hypot(lastDx, lastDy) > PULL_OUT_THRESHOLD;
       setDetachReadyCardId(willDetach ? member.cardId : null);
 
       previewMetadata((prev) =>
@@ -1324,12 +1822,26 @@ export function App() {
       );
     }
 
-    function onUp() {
+    function onUp(ev: PointerEvent) {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      const finalCabinetId = hoveredCabinetId;
+      hoveredCabinetId = null;
+      setActiveCabinetId(null);
       setNudgingCardId(null);
       setDetachReadyCardId(null);
       if (!moved) return;
+
+      if (finalCabinetId) {
+        const cabinet = settingsRef.current.pinnedCabinets.find((c) => c.id === finalCabinetId);
+        const item = entryMap.get(member.cardId);
+        previewMetadata(() => startMeta);
+        if (cabinet && item) {
+          const mode: "move" | "copy" = ev.ctrlKey || ev.metaKey ? "copy" : "move";
+          void handleTransferEntries([item], cabinet.path, mode, null);
+        }
+        return;
+      }
 
       if (Math.hypot(lastDx, lastDy) > PULL_OUT_THRESHOLD) {
         const vp = viewportRef.current;
@@ -1444,8 +1956,10 @@ export function App() {
     setThemeOpen(false);
     setSnoozedOpen(false);
     setSettingsOpen(false);
+    setCabinetsOpen(false);
     setEditingStackId(null);
     setEditingNoteCardId(null);
+    setRenamingCardId(null);
     setFocusedStackId(null);
     setSelectedCardId(null);
     if (!e.ctrlKey && !e.metaKey) {
@@ -1617,6 +2131,47 @@ export function App() {
                 ? "Edit Note"
                 : "Open",
           onSelect: () => void handleOpenEntry(entry),
+        },
+        {
+          kind: "item",
+          id: "rename-member",
+          label: "Rename",
+          shortcut: "F2",
+          disabled: entry.kind === "note",
+          onSelect: () => setRenamingCardId(entry.id),
+        },
+        {
+          kind: "item",
+          id: "reveal-member",
+          label: "Show in File Explorer",
+          onSelect: () => void handleRevealInExplorer(entry),
+        },
+        { kind: "divider", id: "d-ops" },
+        {
+          kind: "item",
+          id: "copy-member",
+          label: "Copy",
+          shortcut: "Ctrl+C",
+          onSelect: () => void handleCopyOrCutSelected(false, [entry]),
+        },
+        {
+          kind: "item",
+          id: "cut-member",
+          label: "Cut",
+          shortcut: "Ctrl+X",
+          onSelect: () => void handleCopyOrCutSelected(true, [entry]),
+        },
+        {
+          kind: "item",
+          id: "move-to-folder-member",
+          label: "Move to Folder…",
+          onSelect: () => void handlePickFolderAndTransfer([entry], "move"),
+        },
+        {
+          kind: "item",
+          id: "copy-to-folder-member",
+          label: "Copy to Folder…",
+          onSelect: () => void handlePickFolderAndTransfer([entry], "copy"),
         },
         { kind: "divider", id: "d1" },
         {
@@ -1800,8 +2355,54 @@ export function App() {
         { kind: "divider", id: "d2" },
         {
           kind: "item",
+          id: "copy-stack",
+          label: `Copy Stack Files (${stack.members.length})`,
+          shortcut: "Ctrl+C",
+          onSelect: () => {
+            const items = stack.members
+              .map((m) => entryMap.get(m.cardId))
+              .filter((e): e is FileEntry => Boolean(e));
+            void handleCopyOrCutSelected(false, items);
+          },
+        },
+        {
+          kind: "item",
+          id: "cut-stack",
+          label: `Cut Stack Files (${stack.members.length})`,
+          shortcut: "Ctrl+X",
+          onSelect: () => {
+            const items = stack.members
+              .map((m) => entryMap.get(m.cardId))
+              .filter((e): e is FileEntry => Boolean(e));
+            void handleCopyOrCutSelected(true, items);
+          },
+        },
+        {
+          kind: "item",
+          id: "move-stack-flat",
+          label: "Move Stack Files to Folder…",
+          onSelect: () => {
+            const items = stack.members
+              .map((m) => entryMap.get(m.cardId))
+              .filter((e): e is FileEntry => Boolean(e));
+            void handlePickFolderAndTransfer(items, "move", null, stack.id);
+          },
+        },
+        {
+          kind: "item",
+          id: "move-stack-as-folder",
+          label: `Move as "${stack.label}\\" Folder to…`,
+          onSelect: () => {
+            const items = stack.members
+              .map((m) => entryMap.get(m.cardId))
+              .filter((e): e is FileEntry => Boolean(e));
+            void handlePickFolderAndTransfer(items, "move", stack.label, stack.id);
+          },
+        },
+        {
+          kind: "item",
           id: "subfolder",
-          label: "Move Stack to Subfolder…",
+          label: "Move to Desktop Subfolder…",
           onSelect: async () => {
             const names = stack.members
               .map((m) => entryMap.get(m.cardId)?.fileName)
@@ -1832,6 +2433,12 @@ export function App() {
       if (!entry || !layout) return [];
       const bounds = getZPositionBounds(metadata!, { kind: "card", id: cardId });
       const canGroupMulti = selectedMulti.size >= 2 && selectedMulti.has(cardId);
+      const targetEntries = canGroupMulti
+        ? Array.from(selectedMulti)
+            .map((id) => entryMap.get(id))
+            .filter((item): item is FileEntry => Boolean(item))
+        : [entry];
+      const countSuffix = targetEntries.length > 1 ? ` (${targetEntries.length})` : "";
 
       return [
         {
@@ -1852,6 +2459,48 @@ export function App() {
                 : "Open",
           onSelect: () => void handleOpenEntry(entry),
         },
+        {
+          kind: "item",
+          id: "rename-card",
+          label: "Rename",
+          shortcut: "F2",
+          disabled: canGroupMulti || entry.kind === "note",
+          onSelect: () => setRenamingCardId(entry.id),
+        },
+        {
+          kind: "item",
+          id: "reveal-card",
+          label: "Show in File Explorer",
+          onSelect: () => void handleRevealInExplorer(entry),
+        },
+        { kind: "divider", id: "d-file-ops" },
+        {
+          kind: "item",
+          id: "copy-card",
+          label: `Copy${countSuffix}`,
+          shortcut: "Ctrl+C",
+          onSelect: () => void handleCopyOrCutSelected(false, targetEntries),
+        },
+        {
+          kind: "item",
+          id: "cut-card",
+          label: `Cut${countSuffix}`,
+          shortcut: "Ctrl+X",
+          onSelect: () => void handleCopyOrCutSelected(true, targetEntries),
+        },
+        {
+          kind: "item",
+          id: "move-folder-card",
+          label: `Move${countSuffix} to Folder…`,
+          onSelect: () => void handlePickFolderAndTransfer(targetEntries, "move"),
+        },
+        {
+          kind: "item",
+          id: "copy-folder-card",
+          label: `Copy${countSuffix} to Folder…`,
+          onSelect: () => void handlePickFolderAndTransfer(targetEntries, "copy"),
+        },
+        { kind: "divider", id: "d-organize" },
         {
           kind: "item",
           id: "group-multi",
@@ -1951,6 +2600,24 @@ export function App() {
       },
       {
         kind: "item",
+        id: "paste-files",
+        label: "Paste Files from Clipboard",
+        shortcut: "Ctrl+V",
+        onSelect: () => void handlePasteFiles(),
+      },
+      {
+        kind: "item",
+        id: "open-desktop-explorer",
+        label: "Open Desktop in File Explorer",
+        onSelect: () => {
+          if (deskInfo?.rootPath) {
+            void backend.openFolderPath(deskInfo.rootPath).then(notify);
+          }
+        },
+      },
+      { kind: "divider", id: "d-desk-0" },
+      {
+        kind: "item",
         id: "group-sel",
         label: "Group Selected into Stack",
         shortcut: "G",
@@ -2006,6 +2673,7 @@ export function App() {
         if (snoozedOpen) setSnoozedOpen(false);
         if (settingsOpen) setSettingsOpen(false);
         if (drawerOpen) setDrawerOpen(false);
+        if (cabinetsOpen) setCabinetsOpen(false);
         if (contextMenu) setContextMenu(null);
       }}
     >
@@ -2110,6 +2778,23 @@ export function App() {
           </button>
           <button
             type="button"
+            className={`ui-btn${cabinetsOpen ? " ui-btn-active" : ""}`}
+            title="Pin folders as auto-reveal Filing Cabinets (OneDrive, Google Drive, WSL)"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => {
+              setThemeOpen(false);
+              setSettingsOpen(false);
+              setSnoozedOpen(false);
+              setDrawerOpen(false);
+              setCabinetsOpen((o) => !o);
+            }}
+          >
+            <Archive size={16} strokeWidth={1.65} />
+            Cabinets
+            <span className="count-pill">{settings.pinnedCabinets.length}</span>
+          </button>
+          <button
+            type="button"
             className={`ui-btn${drawerOpen ? " ui-btn-active" : ""}`}
             title="Open Unsorted Drawer, Rapid Triage & AI Organizer"
             onPointerDown={(e) => e.stopPropagation()}
@@ -2117,6 +2802,7 @@ export function App() {
               setThemeOpen(false);
               setSettingsOpen(false);
               setSnoozedOpen(false);
+              setCabinetsOpen(false);
               setDrawerOpen((o) => !o);
             }}
           >
@@ -2132,6 +2818,7 @@ export function App() {
               setThemeOpen(false);
               setSettingsOpen(false);
               setDrawerOpen(false);
+              setCabinetsOpen(false);
               setSnoozedOpen((o) => !o);
             }}
           >
@@ -2147,6 +2834,7 @@ export function App() {
               setSnoozedOpen(false);
               setSettingsOpen(false);
               setDrawerOpen(false);
+              setCabinetsOpen(false);
               setThemeOpen((o) => !o);
             }}
           >
@@ -2163,6 +2851,7 @@ export function App() {
               setSnoozedOpen(false);
               setThemeOpen(false);
               setDrawerOpen(false);
+              setCabinetsOpen(false);
               setSettingsOpen((o) => !o);
             }}
           >
@@ -2252,10 +2941,14 @@ export function App() {
                   concealed={!metadata.showPreviews || activeStackTab.hidePreviews}
                   selected={selectedCardId === member.cardId}
                   dragging={draggingCardIds.has(member.cardId)}
+                  isCut={cutCardIds.has(member.cardId)}
                   resolvedThumbnailUrl={pdfThumbMap[entry.id]}
                   editingNote={editingNoteCardId === member.cardId}
+                  editingName={renamingCardId === member.cardId}
                   onCommitNote={(content) => void handleSaveNote(member.cardId, content)}
                   onCancelEditNote={() => setEditingNoteCardId(null)}
+                  onCommitRename={(nextName) => void handleCommitRename(entry, nextName)}
+                  onCancelRename={() => setRenamingCardId(null)}
                   onPointerDown={(e) =>
                     handleTabCardPointerDown(e, activeStackTab, member)
                   }
@@ -2302,6 +2995,8 @@ export function App() {
                   nudgingCardId={nudgingCardId}
                   detachReadyCardId={detachReadyCardId}
                   editingNoteCardId={editingNoteCardId}
+                  renamingCardId={renamingCardId}
+                  cutCardIds={cutCardIds}
                   stackPalette={activeTheme.stackPalette}
                   editingLabel={editingStackId === stack.id}
                   onStartEditLabel={() => {
@@ -2338,6 +3033,8 @@ export function App() {
                   }}
                   onCommitNote={(cardId, content) => void handleSaveNote(cardId, content)}
                   onCancelEditNote={() => setEditingNoteCardId(null)}
+                  onCommitRename={(entry, nextName) => void handleCommitRename(entry, nextName)}
+                  onCancelRename={() => setRenamingCardId(null)}
                   onStackDragStart={(e) => handleStackWholeDragStart(e, stack)}
                   onMemberPointerDown={(e, member) =>
                     handleStackMemberPointerDown(e, stack, member)
@@ -2398,11 +3095,15 @@ export function App() {
                   concealed={!metadata.showPreviews || Boolean(layout.hidePreview)}
                   selected={selectedCardId === entry.id || selectedMulti.has(entry.id)}
                   dragging={draggingCardIds.has(entry.id)}
+                  isCut={cutCardIds.has(entry.id)}
                   mergeReady={mergeReadyCardId === entry.id}
                   resolvedThumbnailUrl={pdfThumbMap[entry.id]}
                   editingNote={editingNoteCardId === entry.id}
+                  editingName={renamingCardId === entry.id}
                   onCommitNote={(content) => void handleSaveNote(entry.id, content)}
                   onCancelEditNote={() => setEditingNoteCardId(null)}
+                  onCommitRename={(nextName) => void handleCommitRename(entry, nextName)}
+                  onCancelRename={() => setRenamingCardId(null)}
                   onPointerDown={(e) => handleLooseCardPointerDown(e, entry)}
                   onDoubleClick={(e) => {
                     e.stopPropagation();
@@ -2439,6 +3140,40 @@ export function App() {
             )}
           </>
         )}
+
+        <FilingCabinetBar
+          cabinets={settings.pinnedCabinets}
+          visible={activeTab === "desk" && isDraggingAny}
+          activeCabinetId={activeCabinetId}
+          draggingCount={
+            draggingStackId
+              ? visibleStacks.find((s) => s.id === draggingStackId)?.members.length ?? 0
+              : draggingCardIds.size > 0
+                ? draggingCardIds.size
+                : nudgingCardId
+                  ? 1
+                  : 0
+          }
+          draggingStackLabel={
+            draggingStackId
+              ? visibleStacks.find((s) => s.id === draggingStackId)?.label ?? null
+              : null
+          }
+          ctrlHeld={dragModifiers.ctrl}
+          shiftHeld={dragModifiers.shift}
+        />
+
+        <CabinetsPopover
+          open={cabinetsOpen}
+          cabinets={settings.pinnedCabinets}
+          stackPalette={activeTheme.stackPalette}
+          onPickAndAddCabinet={handlePickAndAddCabinet}
+          onAddManualCabinet={handleAddManualCabinet}
+          onRenameCabinet={handleRenameCabinet}
+          onCycleCabinetColor={handleCycleCabinetColor}
+          onRemoveCabinet={handleRemoveCabinet}
+          onOpenCabinet={(cab) => void handleOpenCabinet(cab)}
+        />
 
         <DrawerPanel
           open={drawerOpen}
@@ -2510,6 +3245,7 @@ export function App() {
           queue={drawerEntries.length > 0 ? drawerEntries : looseEntries}
           stacks={visibleStacks}
           desktopFolders={desktopFolders}
+          pinnedCabinets={settings.pinnedCabinets}
           loadFileBase64={(entry) => backend.readFileBase64(entry)}
           onAddToStack={(entry, stackId) => {
             const st = metadata.stacks.find((s) => s.id === stackId);
@@ -2535,6 +3271,9 @@ export function App() {
             notify(`Created stack "${label}" with "${entry.fileName}"`);
           }}
           onMoveToFolder={handleMoveFileToFolder}
+          onMoveToCabinet={(entry, cab) =>
+            handleTransferEntries([entry], cab.path, "move", null)
+          }
           onKeepOnDesk={(entry) => handlePlaceFromDrawer(entry.id)}
           onOpenExternal={(entry) => void backend.openEntry(entry).then(notify)}
           onTrash={handleTrashCard}
@@ -2562,7 +3301,16 @@ export function App() {
 
         {toast && (
           <div className="desk-toast" role="status" aria-live="polite">
-            {toast}
+            <span>{toast.message}</span>
+            {toast.undoRecords && toast.undoRecords.length > 0 && (
+              <button
+                type="button"
+                className="toast-action-btn"
+                onClick={() => void handleUndoFileTransfer(toast.undoRecords!)}
+              >
+                Undo Move
+              </button>
+            )}
           </div>
         )}
       </main>

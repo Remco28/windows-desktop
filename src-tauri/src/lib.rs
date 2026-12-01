@@ -1,10 +1,13 @@
+mod clipboard_win;
 mod desk_fs;
+mod file_ops;
 mod persistence;
 mod shell_ops;
 mod thumbnails;
 mod window_win;
 
 use directories::UserDirs;
+use file_ops::{TransferRecord, TransferResult};
 use persistence::AppSettings;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -114,6 +117,33 @@ fn open_entry(relative_path: String, is_folder: bool) -> Result<String, String> 
 }
 
 #[tauri::command]
+fn reveal_in_explorer(relative_path: String) -> Result<String, String> {
+    let root = resolve_desk_root()?;
+    let path = desk_fs::safe_child_path(&root, &relative_path)?;
+    shell_ops::reveal_in_explorer(&path)
+}
+
+#[tauri::command]
+fn open_folder_path(folder_path: String) -> Result<String, String> {
+    shell_ops::open_folder_path(&PathBuf::from(folder_path))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenameResultDto {
+    pub file_name: String,
+    pub new_id: String,
+}
+
+#[tauri::command]
+fn rename_entry(relative_path: String, new_name: String) -> Result<RenameResultDto, String> {
+    let root = resolve_desk_root()?;
+    let file_name = file_ops::rename_desk_entry(&root, &relative_path, &new_name)?;
+    let new_id = desk_fs::entry_id_for_relative_path(&file_name);
+    Ok(RenameResultDto { file_name, new_id })
+}
+
+#[tauri::command]
 fn read_file_base64(relative_path: String) -> Result<String, String> {
     let root = resolve_desk_root()?;
     desk_fs::read_file_as_base64(&root, &relative_path)
@@ -143,6 +173,77 @@ fn move_file_to_folder(file_name: String, folder_name: String) -> Result<String,
     desk_fs::move_single_file_to_folder(&root, &file_name, &folder_name)
 }
 
+/// Async cross-volume move/copy to ANY destination (OneDrive, Google Drive G:\, WSL \\wsl.localhost\, etc.).
+#[tauri::command]
+async fn transfer_to_destination(
+    relative_paths: Vec<String>,
+    dest_path: String,
+    mode: String,
+    as_subfolder: Option<String>,
+) -> Result<TransferResult, String> {
+    let root = resolve_desk_root()?;
+    let mut sources = Vec::with_capacity(relative_paths.len());
+    for rel in &relative_paths {
+        sources.push(desk_fs::safe_child_path(&root, rel)?);
+    }
+    let dest = PathBuf::from(dest_path);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        file_ops::transfer_items_to_folder(&sources, &dest, &mode, as_subfolder.as_deref())
+    })
+    .await
+    .map_err(|e| format!("Transfer task failed: {e}"))?
+}
+
+/// Async import (drag-in from Explorer or Ctrl+V paste) from external paths onto the Desk.
+#[tauri::command]
+async fn import_external_paths(
+    source_paths: Vec<String>,
+    mode: String,
+) -> Result<TransferResult, String> {
+    let root = resolve_desk_root()?;
+    let sources: Vec<PathBuf> = source_paths.into_iter().map(PathBuf::from).collect();
+    tauri::async_runtime::spawn_blocking(move || {
+        file_ops::transfer_items_to_folder(&sources, &root, &mode, None)
+    })
+    .await
+    .map_err(|e| format!("Import task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn undo_file_transfer(records: Vec<TransferRecord>) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || file_ops::undo_move_records(&records))
+        .await
+        .map_err(|e| format!("Undo task failed: {e}"))?
+}
+
+#[tauri::command]
+fn clipboard_set_files(relative_paths: Vec<String>, cut: bool) -> Result<(), String> {
+    let root = resolve_desk_root()?;
+    let mut abs_paths = Vec::with_capacity(relative_paths.len());
+    for rel in &relative_paths {
+        abs_paths.push(desk_fs::safe_child_path(&root, rel)?);
+    }
+    clipboard_win::write_files_to_clipboard(&abs_paths, cut)
+}
+
+#[tauri::command]
+async fn clipboard_paste_files() -> Result<TransferResult, String> {
+    let root = resolve_desk_root()?;
+    let clip = clipboard_win::read_files_from_clipboard()?;
+    if clip.paths.is_empty() {
+        return Err("No files on Windows clipboard to paste".to_string());
+    }
+    let sources: Vec<PathBuf> = clip.paths.into_iter().map(PathBuf::from).collect();
+    let mode = if clip.mode == "cut" { "move" } else { "copy" }.to_string();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        file_ops::transfer_items_to_folder(&sources, &root, &mode, None)
+    })
+    .await
+    .map_err(|e| format!("Paste task failed: {e}"))?
+}
+
 #[tauri::command]
 fn trash_entry(relative_path: String) -> Result<(), String> {
     let root = resolve_desk_root()?;
@@ -153,6 +254,7 @@ fn trash_entry(relative_path: String) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
             let settings = persistence::load_settings().unwrap_or_default();
@@ -160,7 +262,9 @@ pub fn run() {
                 window_win::restore_window_bounds(&win, settings.window_bounds.as_ref());
                 let win_clone = win.clone();
                 win.on_window_event(move |event| match event {
-                    WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::CloseRequested { .. } => {
+                    WindowEvent::Moved(_)
+                    | WindowEvent::Resized(_)
+                    | WindowEvent::CloseRequested { .. } => {
                         window_win::capture_and_save_bounds(&win_clone);
                     }
                     _ => {}
@@ -180,11 +284,19 @@ pub fn run() {
             load_settings,
             save_settings,
             open_entry,
+            reveal_in_explorer,
+            open_folder_path,
+            rename_entry,
             read_file_base64,
             create_note,
             update_note,
             move_stack_to_subfolder,
             move_file_to_folder,
+            transfer_to_destination,
+            import_external_paths,
+            undo_file_transfer,
+            clipboard_set_files,
+            clipboard_paste_files,
             trash_entry,
         ])
         .run(tauri::generate_context!())

@@ -328,9 +328,12 @@ export function normToStackPx(
   viewport: ViewportSize,
   dims: CardDimensions
 ): { x: number; y: number } {
-  const fp = getStackFootprint(stack, dims);
-  const usableW = Math.max(1, viewport.width - fp.width - DESK_PAD_X * 2);
-  const usableH = Math.max(1, viewport.height - fp.height - STACK_PAD_TOP - DESK_PAD_BOTTOM);
+  // Anchor strictly to base card dimensions (NOT dynamic member maxDx/maxDy)
+  // so nudging or pulling a card out of a stack NEVER shifts the stack itself!
+  const anchorW = dims.width + 44;
+  const anchorH = dims.height + 44;
+  const usableW = Math.max(1, viewport.width - anchorW - DESK_PAD_X * 2);
+  const usableH = Math.max(1, viewport.height - anchorH - STACK_PAD_TOP - DESK_PAD_BOTTOM);
   return {
     x: Math.round(DESK_PAD_X + clamp(stack.x, 0, 1) * usableW),
     y: Math.round(STACK_PAD_TOP + clamp(stack.y, 0, 1) * usableH),
@@ -340,13 +343,14 @@ export function normToStackPx(
 export function stackPxToNorm(
   px: number,
   py: number,
-  stack: StackData,
+  _stack: StackData,
   viewport: ViewportSize,
   dims: CardDimensions
 ): { x: number; y: number } {
-  const fp = getStackFootprint(stack, dims);
-  const usableW = Math.max(1, viewport.width - fp.width - DESK_PAD_X * 2);
-  const usableH = Math.max(1, viewport.height - fp.height - STACK_PAD_TOP - DESK_PAD_BOTTOM);
+  const anchorW = dims.width + 44;
+  const anchorH = dims.height + 44;
+  const usableW = Math.max(1, viewport.width - anchorW - DESK_PAD_X * 2);
+  const usableH = Math.max(1, viewport.height - anchorH - STACK_PAD_TOP - DESK_PAD_BOTTOM);
   return {
     x: roundNorm((px - DESK_PAD_X) / usableW),
     y: roundNorm((py - STACK_PAD_TOP) / usableH),
@@ -1663,5 +1667,101 @@ export function getZPositionBounds(
   return {
     isBack: all[0].kind === target.kind && all[0].id === target.id,
     isFront: all[all.length - 1].kind === target.kind && all[all.length - 1].id === target.id,
+  };
+}
+
+/**
+ * Preserves exact Desk coordinates, Stack membership, or Drawer placement when a file is
+ * renamed on disk and its hashed relative-path ID changes.
+ */
+export function renameCardIdInMetadata(
+  meta: DeskMetadata,
+  oldId: string,
+  newId: string
+): DeskMetadata {
+  if (!oldId || !newId || oldId === newId) return meta;
+
+  let nextCards = meta.cards;
+  if (meta.cards[oldId]) {
+    nextCards = { ...meta.cards };
+    nextCards[newId] = nextCards[oldId];
+    delete nextCards[oldId];
+  }
+
+  let stacksChanged = false;
+  const nextStacks = meta.stacks.map((s) => {
+    if (!s.members.some((m) => m.cardId === oldId)) return s;
+    stacksChanged = true;
+    return {
+      ...s,
+      members: s.members.map((m) => (m.cardId === oldId ? { ...m, cardId: newId } : m)),
+    };
+  });
+
+  const drawer = meta.drawerIds ?? [];
+  const nextDrawer = drawer.includes(oldId)
+    ? drawer.map((id) => (id === oldId ? newId : id))
+    : meta.drawerIds;
+
+  if (nextCards === meta.cards && !stacksChanged && nextDrawer === meta.drawerIds) {
+    return meta;
+  }
+
+  return {
+    ...meta,
+    cards: nextCards,
+    stacks: stacksChanged ? nextStacks : meta.stacks,
+    drawerIds: nextDrawer,
+  };
+}
+
+/** Removes a batch of moved/deleted cards cleanly from Desk, Drawer, and Stacks. */
+export function removeCardsFromDesk(
+  meta: DeskMetadata,
+  cardIds: string[],
+  viewport: ViewportSize,
+  dims: CardDimensions
+): DeskMetadata {
+  const removeSet = new Set(cardIds);
+  if (removeSet.size === 0) return meta;
+
+  const nextCards = { ...meta.cards };
+  for (const id of removeSet) {
+    delete nextCards[id];
+  }
+
+  const nextStacks: StackData[] = [];
+  for (const stack of meta.stacks) {
+    const remaining = stack.members.filter((m) => !removeSet.has(m.cardId));
+    if (remaining.length === 0) {
+      continue;
+    }
+    if (remaining.length === 1 && stack.members.length > 1) {
+      const last = remaining[0];
+      const stackPx = normToStackPx(stack, viewport, dims);
+      const norm = cardPxToNorm(
+        stackPx.x + last.dx,
+        stackPx.y + last.dy,
+        viewport,
+        dims.width,
+        dims.height
+      );
+      nextCards[last.cardId] = {
+        x: norm.x,
+        y: norm.y,
+        zIndex: stack.zIndex,
+      };
+      continue;
+    }
+    nextStacks.push({ ...stack, members: remaining });
+  }
+
+  const nextDrawer = (meta.drawerIds ?? []).filter((id) => !removeSet.has(id));
+
+  return {
+    ...meta,
+    cards: nextCards,
+    stacks: nextStacks,
+    drawerIds: nextDrawer,
   };
 }

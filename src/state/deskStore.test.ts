@@ -26,6 +26,7 @@ import {
   moveLooseCardsBatch,
   moveStackMemberInTab,
   normToCardPx,
+  normToStackPx,
   nudgeStackMember,
   packEntriesIntoNormalizedLayout,
   placeDrawerCardOnDesk,
@@ -33,6 +34,8 @@ import {
   reconcileEntriesWithMetadata,
   redoHistory,
   removeCardFromDesk,
+  removeCardsFromDesk,
+  renameCardIdInMetadata,
   reorderDeskObjectZ,
   reorderStackMemberZ,
   snoozeStack,
@@ -182,14 +185,18 @@ describe("deskStore normalized layout, ultrawide, and multi-select operations", 
     expect(range).toEqual(["b", "c", "d"]);
   });
 
-  it("adds a single loose card and nudges stack members without altering layer zIndex", () => {
+  it("adds a single loose card and nudges stack members without shifting the stack or altering layer zIndex", () => {
     const meta = sampleMeta();
     const added = addLooseCardToStack(meta, "c", "st-1", 40, 44);
     expect(added.stacks[0].members).toHaveLength(4);
 
-    const nudged = nudgeStackMember(added, "st-1", "m1", -12, 16);
+    const beforePx = normToStackPx(added.stacks[0], VP_1080, DIMS);
+    const nudged = nudgeStackMember(added, "st-1", "m1", 160, 140);
+    const afterPx = normToStackPx(nudged.stacks[0], VP_1080, DIMS);
+    expect(afterPx).toEqual(beforePx);
+
     const m1 = nudged.stacks[0].members.find((m) => m.cardId === "m1")!;
-    expect(m1).toMatchObject({ dx: -12, dy: 16, zIndex: 1 });
+    expect(m1).toMatchObject({ dx: 160, dy: 140, zIndex: 1 });
   });
 
   it("reorders stack members and Desk objects cleanly", () => {
@@ -343,5 +350,33 @@ describe("deskStore normalized layout, ultrawide, and multi-select operations", 
     expect(aiApplied.stacksCreated).toBe(2);
     expect(aiApplied.filesGrouped).toBe(3);
     expect(aiApplied.metadata.drawerIds).toContain("d");
+  });
+
+  it("preserves exact Desk/Stack/Drawer layout across file renames and removes filed batches cleanly", () => {
+    const meta: DeskMetadata = {
+      ...sampleMeta(),
+      drawerIds: ["drawer-1"],
+    };
+
+    const renamedLoose = renameCardIdInMetadata(meta, "a", "a-renamed");
+    expect(renamedLoose.cards["a"]).toBeUndefined();
+    expect(renamedLoose.cards["a-renamed"]).toEqual(meta.cards["a"]);
+
+    const renamedStacked = renameCardIdInMetadata(renamedLoose, "m2", "m2-renamed");
+    expect(renamedStacked.stacks[0].members.some((m) => m.cardId === "m2-renamed")).toBe(true);
+    expect(renamedStacked.stacks[0].members.some((m) => m.cardId === "m2")).toBe(false);
+
+    const renamedDrawer = renameCardIdInMetadata(renamedStacked, "drawer-1", "drawer-renamed");
+    expect(renamedDrawer.drawerIds).toEqual(["drawer-renamed"]);
+
+    // Filing an entire stack removes the stack cleanly without leaving orphans
+    const afterStackFiled = removeCardsFromDesk(
+      renamedDrawer,
+      ["m1", "m2-renamed", "m3"],
+      VP_1080,
+      DIMS
+    );
+    expect(afterStackFiled.stacks).toHaveLength(0);
+    expect(afterStackFiled.cards["m1"]).toBeUndefined();
   });
 });

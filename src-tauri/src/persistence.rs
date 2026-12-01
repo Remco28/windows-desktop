@@ -20,6 +20,15 @@ fn default_card_density() -> String {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PinnedCabinet {
+    pub id: String,
+    pub label: String,
+    pub path: String,
+    pub color: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     pub global_hotkey: Option<String>,
     pub custom_desk_path: Option<String>,
@@ -27,6 +36,8 @@ pub struct AppSettings {
     pub card_density: String,
     #[serde(default)]
     pub window_bounds: Option<WindowBounds>,
+    #[serde(default)]
+    pub pinned_cabinets: Vec<PinnedCabinet>,
 }
 
 impl Default for AppSettings {
@@ -36,6 +47,7 @@ impl Default for AppSettings {
             custom_desk_path: None,
             card_density: default_card_density(),
             window_bounds: None,
+            pinned_cabinets: Vec::new(),
         }
     }
 }

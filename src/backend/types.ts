@@ -123,9 +123,32 @@ export interface WindowBounds {
   maximized: boolean;
 }
 
+export interface PinnedCabinet {
+  id: string;
+  label: string;
+  path: string;
+  color: string;
+}
+
+export interface TransferRecord {
+  sourcePath: string;
+  destPath: string;
+}
+
+export interface TransferResult {
+  transferred: TransferRecord[];
+  message: string;
+}
+
+export interface RenameResult {
+  fileName: string;
+  newId: string;
+}
+
 export interface AppSettings {
   globalHotkey: string | null;
   customDeskPath: string | null;
   cardDensity: CardDensity;
   windowBounds?: WindowBounds | null;
+  pinnedCabinets: PinnedCabinet[];
 }
