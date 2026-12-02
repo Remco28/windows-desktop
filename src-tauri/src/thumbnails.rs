@@ -21,6 +21,7 @@ pub fn image_data_url_if_small(path: &Path, ext_upper: &str) -> Option<String> {
         "WEBP" => "image/webp",
         "GIF" => "image/gif",
         "BMP" => "image/bmp",
+        "SVG" => "image/svg+xml",
         _ => return None,
     };
     let meta = fs::metadata(path).ok()?;

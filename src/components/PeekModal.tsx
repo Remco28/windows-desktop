@@ -1,5 +1,14 @@
-import { useEffect, useState } from "react";
-import { Cloud, ExternalLink, Folder, Pencil, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  Archive,
+  Cloud,
+  ExternalLink,
+  FileText,
+  Folder,
+  Music,
+  Pencil,
+  X,
+} from "lucide-react";
 import type { FileEntry } from "../backend/types";
 import {
   TEXT_PREVIEW_EXTENSIONS,
@@ -7,6 +16,22 @@ import {
   renderDocxPeekHtml,
 } from "../preview/docxPreview";
 import { renderPdfPeekPages } from "../preview/pdfPreview";
+import {
+  AUDIO_PREVIEW_EXTENSIONS,
+  HTML_PREVIEW_EXTENSIONS,
+  IMAGE_MIME_BY_EXT,
+  MEDIA_MIME_BY_EXT,
+  VIDEO_PREVIEW_EXTENSIONS,
+  base64ToBlobUrl,
+  parseDelimitedTable,
+  parsePptxPreview,
+  parseXlsxPreview,
+  parseZipPreview,
+  renderMarkdownPreviewHtml,
+  type PptxPreviewData,
+  type XlsxPreviewData,
+  type ZipPreviewData,
+} from "../preview/richPreviews";
 
 interface PeekModalProps {
   entry: FileEntry | null;
@@ -15,6 +40,20 @@ interface PeekModalProps {
   onOpenExternal: (entry: FileEntry) => void;
   onSaveNote?: (entryId: string, nextContent: string) => void;
 }
+
+type AsyncPeekPayload =
+  | { kind: "idle" }
+  | { kind: "loading"; label: string }
+  | { kind: "error"; message: string }
+  | { kind: "pdf"; pages: string[]; totalPages: number }
+  | { kind: "docx"; html: string }
+  | { kind: "xlsx"; data: XlsxPreviewData }
+  | { kind: "zip"; data: ZipPreviewData }
+  | { kind: "pptx"; data: PptxPreviewData }
+  | { kind: "video"; blobUrl: string }
+  | { kind: "audio"; blobUrl: string }
+  | { kind: "image"; blobUrl: string }
+  | { kind: "text"; text: string };
 
 function formatBytes(bytes: number): string {
   if (bytes <= 0) return "0 B";
@@ -43,100 +82,248 @@ export function PeekModal({
 }: PeekModalProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
-  const [pdfPages, setPdfPages] = useState<string[] | null>(null);
-  const [pdfTotalPages, setPdfTotalPages] = useState<number>(0);
-  const [pdfLoading, setPdfLoading] = useState(false);
-  const [pdfError, setPdfError] = useState<string | null>(null);
-
-  const [docxHtml, setDocxHtml] = useState<string | null>(null);
-  const [docxLoading, setDocxLoading] = useState(false);
-  const [docxError, setDocxError] = useState<string | null>(null);
-
-  const [loadedText, setLoadedText] = useState<string | null>(null);
-  const [textLoading, setTextLoading] = useState(false);
+  const [payload, setPayload] = useState<AsyncPeekPayload>({ kind: "idle" });
+  const [activeSheetIdx, setActiveSheetIdx] = useState(0);
+  const [rawView, setRawView] = useState(false);
 
   useEffect(() => {
     setEditing(false);
     setDraft(entry?.fullText ?? entry?.previewText ?? "");
-    setPdfPages(null);
-    setPdfTotalPages(0);
-    setPdfError(null);
-    setPdfLoading(false);
-    setDocxHtml(null);
-    setDocxError(null);
-    setDocxLoading(false);
-    setLoadedText(null);
-    setTextLoading(false);
+    setPayload({ kind: "idle" });
+    setActiveSheetIdx(0);
+    setRawView(false);
 
-    if (!entry) return;
+    if (!entry || entry.kind === "folder") return;
+
     const ext = entry.extension.toUpperCase();
+    const cacheKey = `${entry.id}:${entry.modifiedAtMs}`;
     let cancelled = false;
+    let createdBlobUrl: string | null = null;
+
+    const finishBlob = (kind: "video" | "audio" | "image", b64: string, mime: string) => {
+      const url = base64ToBlobUrl(b64, mime);
+      if (cancelled) {
+        URL.revokeObjectURL(url);
+        return;
+      }
+      createdBlobUrl = url;
+      setPayload({ kind, blobUrl: url });
+    };
 
     if (ext === "PDF") {
-      setPdfLoading(true);
+      setPayload({ kind: "loading", label: "Rendering PDF preview…" });
       loadFileBase64(entry)
         .then(async (b64) => {
           if (cancelled) return;
           if (!b64) {
-            setPdfLoading(false);
+            setPayload({ kind: "idle" });
             return;
           }
           const rendered = await renderPdfPeekPages(b64, 16);
-          if (cancelled) return;
-          setPdfPages(rendered.pages);
-          setPdfTotalPages(rendered.totalPages);
-          setPdfLoading(false);
+          if (!cancelled) {
+            setPayload({
+              kind: "pdf",
+              pages: rendered.pages,
+              totalPages: rendered.totalPages,
+            });
+          }
         })
         .catch((err) => {
-          if (cancelled) return;
-          setPdfError(err instanceof Error ? err.message : "Could not render PDF preview");
-          setPdfLoading(false);
+          if (!cancelled) {
+            setPayload({
+              kind: "error",
+              message: err instanceof Error ? err.message : "Could not render PDF preview",
+            });
+          }
         });
     } else if (ext === "DOCX") {
-      setDocxLoading(true);
-      const cacheKey = `${entry.id}:${entry.modifiedAtMs}`;
+      setPayload({ kind: "loading", label: "Rendering Word document…" });
       loadFileBase64(entry)
         .then(async (b64) => {
           if (cancelled) return;
           if (!b64) {
-            setDocxLoading(false);
+            setPayload({ kind: "idle" });
             return;
           }
           const html = await renderDocxPeekHtml(cacheKey, b64);
-          if (cancelled) return;
-          setDocxHtml(html);
-          setDocxLoading(false);
+          if (!cancelled) setPayload({ kind: "docx", html });
         })
         .catch((err) => {
+          if (!cancelled) {
+            setPayload({
+              kind: "error",
+              message:
+                err instanceof Error ? err.message : "Could not render Word document",
+            });
+          }
+        });
+    } else if (ext === "XLSX") {
+      setPayload({ kind: "loading", label: "Reading Excel workbook…" });
+      loadFileBase64(entry)
+        .then(async (b64) => {
           if (cancelled) return;
-          setDocxError(
-            err instanceof Error ? err.message : "Could not render Word document preview"
-          );
-          setDocxLoading(false);
+          if (!b64) {
+            setPayload({ kind: "idle" });
+            return;
+          }
+          const data = await parseXlsxPreview(cacheKey, b64);
+          if (!cancelled) setPayload({ kind: "xlsx", data });
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setPayload({
+              kind: "error",
+              message:
+                err instanceof Error ? err.message : "Could not read Excel workbook",
+            });
+          }
+        });
+    } else if (ext === "ZIP") {
+      setPayload({ kind: "loading", label: "Inspecting ZIP archive…" });
+      loadFileBase64(entry)
+        .then(async (b64) => {
+          if (cancelled) return;
+          if (!b64) {
+            setPayload({ kind: "idle" });
+            return;
+          }
+          const data = await parseZipPreview(cacheKey, b64);
+          if (!cancelled) setPayload({ kind: "zip", data });
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setPayload({
+              kind: "error",
+              message: err instanceof Error ? err.message : "Could not read ZIP archive",
+            });
+          }
+        });
+    } else if (ext === "PPTX") {
+      setPayload({ kind: "loading", label: "Extracting PowerPoint slides…" });
+      loadFileBase64(entry)
+        .then(async (b64) => {
+          if (cancelled) return;
+          if (!b64) {
+            setPayload({ kind: "idle" });
+            return;
+          }
+          const data = await parsePptxPreview(cacheKey, b64);
+          if (!cancelled) setPayload({ kind: "pptx", data });
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setPayload({
+              kind: "error",
+              message:
+                err instanceof Error ? err.message : "Could not extract PowerPoint slides",
+            });
+          }
+        });
+    } else if (VIDEO_PREVIEW_EXTENSIONS.has(ext)) {
+      setPayload({ kind: "loading", label: "Loading video preview…" });
+      loadFileBase64(entry)
+        .then((b64) => {
+          if (cancelled) return;
+          if (!b64) {
+            setPayload({ kind: "idle" });
+            return;
+          }
+          finishBlob("video", b64, MEDIA_MIME_BY_EXT[ext] ?? "video/mp4");
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setPayload({
+              kind: "error",
+              message:
+                err instanceof Error
+                  ? err.message
+                  : "Video is too large for inline Peek — click Open to play",
+            });
+          }
+        });
+    } else if (AUDIO_PREVIEW_EXTENSIONS.has(ext)) {
+      setPayload({ kind: "loading", label: "Loading audio preview…" });
+      loadFileBase64(entry)
+        .then((b64) => {
+          if (cancelled) return;
+          if (!b64) {
+            setPayload({ kind: "idle" });
+            return;
+          }
+          finishBlob("audio", b64, MEDIA_MIME_BY_EXT[ext] ?? "audio/mpeg");
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setPayload({
+              kind: "error",
+              message:
+                err instanceof Error ? err.message : "Could not load audio preview",
+            });
+          }
+        });
+    } else if (
+      IMAGE_MIME_BY_EXT[ext] &&
+      (!entry.thumbnailUrl || entry.sizeBytes > 4 * 1024 * 1024 || ext === "SVG")
+    ) {
+      // Load full-resolution image for SVG or photos > 4MB so Peek is never stuck with a 256px shell thumb
+      loadFileBase64(entry)
+        .then((b64) => {
+          if (cancelled || !b64) return;
+          finishBlob("image", b64, IMAGE_MIME_BY_EXT[ext]);
+        })
+        .catch(() => {
+          // Fall back cleanly to entry.thumbnailUrl
         });
     } else if (
       entry.kind !== "note" &&
       TEXT_PREVIEW_EXTENSIONS.has(ext) &&
       (!entry.fullText || entry.sizeBytes > 24_000)
     ) {
-      setTextLoading(true);
+      setPayload({ kind: "loading", label: "Loading file preview…" });
       loadFileBase64(entry)
         .then((b64) => {
           if (cancelled) return;
           if (b64) {
-            setLoadedText(decodeBase64Utf8(b64));
+            setPayload({ kind: "text", text: decodeBase64Utf8(b64) });
+          } else {
+            setPayload({ kind: "idle" });
           }
-          setTextLoading(false);
         })
         .catch(() => {
-          if (!cancelled) setTextLoading(false);
+          if (!cancelled) setPayload({ kind: "idle" });
         });
     }
 
     return () => {
       cancelled = true;
+      if (createdBlobUrl) {
+        URL.revokeObjectURL(createdBlobUrl);
+      }
     };
   }, [entry, loadFileBase64]);
+
+  const extUpper = entry?.extension.toUpperCase() ?? "";
+  const isTextFile = Boolean(
+    entry && (entry.kind === "note" || TEXT_PREVIEW_EXTENSIONS.has(extUpper))
+  );
+  const isMarkdown = extUpper === "MD" && entry?.kind !== "note";
+  const isCsvOrTsv = extUpper === "CSV" || extUpper === "TSV";
+  const isHtml = HTML_PREVIEW_EXTENSIONS.has(extUpper);
+
+  const resolvedText =
+    payload.kind === "text"
+      ? payload.text
+      : entry?.fullText ?? entry?.previewText ?? null;
+
+  const parsedCsv = useMemo(() => {
+    if (!isCsvOrTsv || !resolvedText) return null;
+    return parseDelimitedTable(resolvedText, extUpper === "TSV" ? "\t" : ",");
+  }, [extUpper, isCsvOrTsv, resolvedText]);
+
+  const renderedMdHtml = useMemo(() => {
+    if (!isMarkdown || !resolvedText) return null;
+    return renderMarkdownPreviewHtml(resolvedText);
+  }, [isMarkdown, resolvedText]);
 
   if (!entry) return null;
 
@@ -146,11 +333,13 @@ export function PeekModal({
     setEditing(false);
   }
 
-  const extUpper = entry.extension.toUpperCase();
-  const isPdf = extUpper === "PDF";
-  const isDocx = extUpper === "DOCX";
-  const isTextFile = entry.kind === "note" || TEXT_PREVIEW_EXTENSIONS.has(extUpper);
-  const resolvedText = loadedText ?? entry.fullText ?? entry.previewText ?? null;
+  const toggleLabels: [string, string] | null = isMarkdown
+    ? ["Formatted", "Raw"]
+    : isCsvOrTsv
+      ? ["Table", "Raw"]
+      : isHtml
+        ? ["Preview", "Source"]
+        : null;
 
   return (
     <div
@@ -175,6 +364,24 @@ export function PeekModal({
             )}
           </div>
           <div className="peek-header-actions">
+            {toggleLabels && resolvedText && (
+              <div className="peek-mode-toggle" role="group" aria-label="Preview format">
+                <button
+                  type="button"
+                  className={`peek-mode-btn${!rawView ? " is-active" : ""}`}
+                  onClick={() => setRawView(false)}
+                >
+                  {toggleLabels[0]}
+                </button>
+                <button
+                  type="button"
+                  className={`peek-mode-btn${rawView ? " is-active" : ""}`}
+                  onClick={() => setRawView(true)}
+                >
+                  {toggleLabels[1]}
+                </button>
+              </div>
+            )}
             {entry.kind === "note" && onSaveNote && !editing && (
               <button
                 type="button"
@@ -245,14 +452,19 @@ export function PeekModal({
                 </button>
               </div>
             </div>
-          ) : isPdf && pdfLoading ? (
+          ) : payload.kind === "loading" && !resolvedText ? (
             <div className="peek-folder-summary">
-              <div className="peek-folder-name">Rendering PDF preview…</div>
+              <div className="peek-folder-name">{payload.label}</div>
               <div className="peek-folder-meta">{entry.fileName}</div>
             </div>
-          ) : isPdf && pdfPages && pdfPages.length > 0 ? (
+          ) : payload.kind === "error" ? (
+            <div className="peek-folder-summary">
+              <div className="peek-folder-name">Preview unavailable inline</div>
+              <div className="peek-folder-meta">{payload.message}</div>
+            </div>
+          ) : payload.kind === "pdf" && payload.pages.length > 0 ? (
             <div className="peek-pdf-pages">
-              {pdfPages.map((src, idx) => (
+              {payload.pages.map((src, idx) => (
                 <div key={idx} className="peek-pdf-page">
                   <img
                     src={src}
@@ -260,42 +472,189 @@ export function PeekModal({
                     className="peek-pdf-img"
                   />
                   <span className="peek-pdf-page-num">
-                    Page {idx + 1} of {pdfTotalPages}
+                    Page {idx + 1} of {payload.totalPages}
                   </span>
                 </div>
               ))}
-              {pdfTotalPages > pdfPages.length && (
+              {payload.totalPages > payload.pages.length && (
                 <div className="peek-folder-meta">
-                  Showing first {pdfPages.length} of {pdfTotalPages} pages — click
+                  Showing first {payload.pages.length} of {payload.totalPages} pages — click
                   Open to view the full PDF.
                 </div>
               )}
             </div>
-          ) : isPdf && pdfError ? (
-            <div className="peek-folder-summary">
-              <div className="peek-folder-name">Could not render PDF inline</div>
-              <div className="peek-folder-meta">{pdfError}</div>
-            </div>
-          ) : isDocx && docxLoading ? (
-            <div className="peek-folder-summary">
-              <div className="peek-folder-name">Rendering Word document…</div>
-              <div className="peek-folder-meta">{entry.fileName}</div>
-            </div>
-          ) : isDocx && docxHtml && docxHtml.trim().length > 0 ? (
+          ) : payload.kind === "docx" && payload.html.trim().length > 0 ? (
             <article
               className="peek-docx"
-              dangerouslySetInnerHTML={{ __html: docxHtml }}
+              dangerouslySetInnerHTML={{ __html: payload.html }}
             />
-          ) : isDocx && docxError ? (
-            <div className="peek-folder-summary">
-              <div className="peek-folder-name">Could not render Word document inline</div>
-              <div className="peek-folder-meta">{docxError}</div>
+          ) : payload.kind === "xlsx" && payload.data.sheets.length > 0 ? (
+            (() => {
+              const sheet =
+                payload.data.sheets[activeSheetIdx] ?? payload.data.sheets[0];
+              return (
+                <div className="peek-spreadsheet">
+                  {payload.data.sheets.length > 1 && (
+                    <div className="peek-sheet-tabs" role="tablist">
+                      {payload.data.sheets.map((s, idx) => (
+                        <button
+                          key={s.name + idx}
+                          type="button"
+                          role="tab"
+                          aria-selected={idx === activeSheetIdx}
+                          className={`peek-sheet-tab${idx === activeSheetIdx ? " is-active" : ""}`}
+                          onClick={() => setActiveSheetIdx(idx)}
+                        >
+                          {s.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {sheet.rows.length === 0 ? (
+                    <div className="empty-hint">This worksheet is empty.</div>
+                  ) : (
+                    <div className="peek-table-wrap">
+                      <table className="peek-table">
+                        <thead>
+                          <tr>
+                            {sheet.rows[0].map((cell, ci) => (
+                              <th key={ci}>{cell || `Col ${ci + 1}`}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {sheet.rows.slice(1).map((row, ri) => (
+                            <tr key={ri}>
+                              {row.map((cell, ci) => (
+                                <td key={ci}>{cell}</td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                  <div className="peek-folder-meta">
+                    Showing {sheet.rows.length} of {sheet.totalRows} rows
+                    {sheet.truncated ? " — click Open for the full spreadsheet" : ""}
+                  </div>
+                </div>
+              );
+            })()
+          ) : payload.kind === "zip" ? (
+            <div className="peek-zip-wrap">
+              <div className="peek-zip-summary">
+                <Archive size={16} strokeWidth={1.65} />
+                <span>
+                  {payload.data.totalFiles} file(s)
+                  {payload.data.totalFolders > 0
+                    ? ` · ${payload.data.totalFolders} folder(s)`
+                    : ""}
+                  {payload.data.truncated
+                    ? ` (showing first ${payload.data.entries.length})`
+                    : ""}
+                </span>
+              </div>
+              <div className="peek-zip-list">
+                {payload.data.entries.map((item) => (
+                  <div key={item.path} className="peek-zip-row">
+                    <span className="peek-zip-name">
+                      {item.isDir ? (
+                        <Folder size={14} strokeWidth={1.65} />
+                      ) : (
+                        <FileText size={14} strokeWidth={1.55} />
+                      )}
+                      <span>{item.path}</span>
+                    </span>
+                    <span className="peek-zip-size">
+                      {item.isDir
+                        ? "Folder"
+                        : item.sizeBytes !== null
+                          ? formatBytes(item.sizeBytes)
+                          : ""}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
-          ) : isTextFile && textLoading && !resolvedText ? (
-            <div className="peek-folder-summary">
-              <div className="peek-folder-name">Loading text preview…</div>
-              <div className="peek-folder-meta">{entry.fileName}</div>
+          ) : payload.kind === "pptx" && payload.data.slides.length > 0 ? (
+            <div className="peek-slides">
+              {payload.data.slides.map((slide) => (
+                <section key={slide.number} className="peek-slide-card">
+                  <div className="peek-slide-num">Slide {slide.number}</div>
+                  <div className="peek-slide-title">{slide.title}</div>
+                  {slide.lines.length > 0 && (
+                    <ul className="peek-slide-lines">
+                      {slide.lines.map((line, li) => (
+                        <li key={li}>{line}</li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              ))}
             </div>
+          ) : payload.kind === "video" ? (
+            <div className="peek-media-wrap">
+              <video
+                src={payload.blobUrl}
+                controls
+                playsInline
+                className="peek-video"
+              />
+            </div>
+          ) : payload.kind === "audio" ? (
+            <div className="peek-audio-wrap">
+              <Music size={36} strokeWidth={1.5} />
+              <div className="peek-folder-name">{entry.fileName}</div>
+              <audio src={payload.blobUrl} controls className="peek-audio" />
+            </div>
+          ) : payload.kind === "image" ? (
+            <div className="peek-image-wrap">
+              <img
+                src={payload.blobUrl}
+                alt={entry.fileName}
+                className="peek-image"
+              />
+            </div>
+          ) : isHtml && resolvedText && !rawView ? (
+            <iframe
+              title={`Preview of ${entry.fileName}`}
+              sandbox=""
+              srcDoc={resolvedText}
+              className="peek-html-frame"
+            />
+          ) : isCsvOrTsv && parsedCsv && parsedCsv.rows.length > 0 && !rawView ? (
+            <div className="peek-spreadsheet">
+              <div className="peek-table-wrap">
+                <table className="peek-table">
+                  <thead>
+                    <tr>
+                      {parsedCsv.rows[0].map((cell, ci) => (
+                        <th key={ci}>{cell || `Col ${ci + 1}`}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {parsedCsv.rows.slice(1).map((row, ri) => (
+                      <tr key={ri}>
+                        {row.map((cell, ci) => (
+                          <td key={ci}>{cell}</td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="peek-folder-meta">
+                Showing {parsedCsv.rows.length} of {parsedCsv.totalRows} rows
+                {parsedCsv.truncated ? " — switch to Raw or click Open for full file" : ""}
+              </div>
+            </div>
+          ) : isMarkdown && renderedMdHtml && !rawView ? (
+            <article
+              className="peek-docx"
+              dangerouslySetInnerHTML={{ __html: renderedMdHtml }}
+            />
           ) : isTextFile && resolvedText !== null ? (
             <pre className="peek-text">
               {resolvedText.length > 0 ? resolvedText : "(Empty file)"}

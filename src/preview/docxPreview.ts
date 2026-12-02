@@ -127,6 +127,7 @@ export const TEXT_PREVIEW_EXTENSIONS = new Set([
   "TXT",
   "JSON",
   "CSV",
+  "TSV",
   "LOG",
   "YAML",
   "YML",

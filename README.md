@@ -21,7 +21,7 @@ Built with **Tauri v2 (Rust)** + **React + TypeScript + Vite**.
 - **Calm Center Arrival:** New files saved to `Desktop` (and waking snoozed stacks) quietly land in an open non-overlapping slot near the center of the Desk so you notice them and slide them where they belong.
 - **Snoozing Stacks:** Put a Stack away for hours, days, a week, or until a specific date/time. When time is up, it wakes back toward the center of the Desk.
 - **Inline Notes:** Drop quick plain-text/Markdown Notes onto the Desk or right inside a Stack—saved as real `note-*.md` files on disk.
-- **Live PDF, Image & Shortcut Previews + Spacebar Peek:** Bundled PDF.js renders page-1 thumbnails on local PDF cards and scrollable multi-page previews in `Space` **Peek**; real Win32 Shell icons render on `.lnk` shortcuts; one-click global or per-Stack/Card **Previews** privacy toggle.
+- **Universal Spacebar Peek & Live Previews:** Bundled PDF.js renders page-1 thumbnails on local PDF cards and scrollable multi-page previews in `Space` **Peek**; crisp native Peek previews for Word (`.docx`), Excel (`.xlsx` with sheet tabs), CSV/TSV tables, formatted Markdown (`.md`), sandboxed HTML (`.html`), PowerPoint (`.pptx`), ZIP archive listings (`.zip`), inline video/audio playback (`.mp4`, `.webm`, `.mp3`, `.wav`), and full-res images (`.png`, `.jpg`, `.svg`); real Win32 Shell icons render on `.lnk` shortcuts; one-click global or per-Stack/Card **Previews** privacy toggle.
 - **Token-Driven Theme Engine + AI Theme Creator:** 4 starter themes (*Warm Desk Mat*, *Matte Dark*, *Crisp Paper*, *Drafting Slate*), 3 card size presets (*Compact / Standard / Roomy*), and a zero-API-key **Copy AI Prompt → Paste JSON** live-preview theme importer with WCAG contrast checks.
 
 ---

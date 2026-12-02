@@ -31,11 +31,11 @@ pub struct FileEntryDto {
 
 const IGNORED_NAMES: &[&str] = &["desktop.ini", "thumbs.db", ".ds_store"];
 const TEXT_EXTENSIONS: &[&str] = &[
-    "MD", "TXT", "JSON", "CSV", "LOG", "YAML", "YML", "TOML", "INI", "XML",
+    "MD", "TXT", "JSON", "CSV", "TSV", "LOG", "YAML", "YML", "TOML", "INI", "XML",
     "HTML", "HTM", "CSS", "JS", "TS", "TSX", "JSX", "PY", "RS", "SQL", "SH", "PS1", "BAT",
 ];
 const NOTE_PREFIX: &str = "note-";
-const MAX_READ_FILE_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_READ_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
 #[cfg(windows)]
 fn is_onedrive_cloud_only(meta: &Metadata) -> bool {

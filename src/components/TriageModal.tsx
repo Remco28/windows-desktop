@@ -18,6 +18,16 @@ import {
   renderDocxPeekHtml,
 } from "../preview/docxPreview";
 import { renderPdfPeekPages } from "../preview/pdfPreview";
+import {
+  parseDelimitedTable,
+  parsePptxPreview,
+  parseXlsxPreview,
+  parseZipPreview,
+  renderMarkdownPreviewHtml,
+  type PptxPreviewData,
+  type XlsxPreviewData,
+  type ZipPreviewData,
+} from "../preview/richPreviews";
 import { formatRelativeAge } from "./DrawerPanel";
 
 interface TriageModalProps {
@@ -68,6 +78,9 @@ export function TriageModal({
   const [pdfLoading, setPdfLoading] = useState(false);
   const [docxHtml, setDocxHtml] = useState<string | null>(null);
   const [docxLoading, setDocxLoading] = useState(false);
+  const [xlsxPreview, setXlsxPreview] = useState<XlsxPreviewData | null>(null);
+  const [zipPreview, setZipPreview] = useState<ZipPreviewData | null>(null);
+  const [pptxPreview, setPptxPreview] = useState<PptxPreviewData | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -87,9 +100,13 @@ export function TriageModal({
     setPdfLoading(false);
     setDocxHtml(null);
     setDocxLoading(false);
+    setXlsxPreview(null);
+    setZipPreview(null);
+    setPptxPreview(null);
     if (!open || !current || current.isCloudOnly) return;
 
     const ext = current.extension.toUpperCase();
+    const cacheKey = `${current.id}:${current.modifiedAtMs}`;
     let cancelled = false;
 
     if (ext === "PDF") {
@@ -111,7 +128,6 @@ export function TriageModal({
         });
     } else if (ext === "DOCX") {
       setDocxLoading(true);
-      const cacheKey = `${current.id}:${current.modifiedAtMs}`;
       loadFileBase64(current)
         .then(async (b64) => {
           if (cancelled || !b64) {
@@ -127,6 +143,30 @@ export function TriageModal({
         .catch(() => {
           if (!cancelled) setDocxLoading(false);
         });
+    } else if (ext === "XLSX") {
+      loadFileBase64(current)
+        .then(async (b64) => {
+          if (cancelled || !b64) return;
+          const data = await parseXlsxPreview(cacheKey, b64);
+          if (!cancelled) setXlsxPreview(data);
+        })
+        .catch(() => {});
+    } else if (ext === "ZIP") {
+      loadFileBase64(current)
+        .then(async (b64) => {
+          if (cancelled || !b64) return;
+          const data = await parseZipPreview(cacheKey, b64, 40);
+          if (!cancelled) setZipPreview(data);
+        })
+        .catch(() => {});
+    } else if (ext === "PPTX") {
+      loadFileBase64(current)
+        .then(async (b64) => {
+          if (cancelled || !b64) return;
+          const data = await parsePptxPreview(cacheKey, b64);
+          if (!cancelled) setPptxPreview(data);
+        })
+        .catch(() => {});
     }
 
     return () => {
@@ -284,6 +324,89 @@ export function TriageModal({
                     <article
                       className="peek-docx triage-docx-preview"
                       dangerouslySetInnerHTML={{ __html: docxHtml }}
+                    />
+                  ) : xlsxPreview && xlsxPreview.sheets[0]?.rows.length > 0 ? (
+                    <div className="peek-table-wrap triage-table-wrap">
+                      <table className="peek-table">
+                        <thead>
+                          <tr>
+                            {xlsxPreview.sheets[0].rows[0].map((c, ci) => (
+                              <th key={ci}>{c || `Col ${ci + 1}`}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {xlsxPreview.sheets[0].rows.slice(1, 20).map((row, ri) => (
+                            <tr key={ri}>
+                              {row.map((c, ci) => (
+                                <td key={ci}>{c}</td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : zipPreview ? (
+                    <div className="triage-zip-box">
+                      <div className="peek-folder-meta">
+                        {zipPreview.totalFiles} file(s) inside ZIP
+                      </div>
+                      {zipPreview.entries.slice(0, 14).map((item) => (
+                        <div key={item.path} className="triage-zip-item">
+                          {item.path}
+                        </div>
+                      ))}
+                    </div>
+                  ) : pptxPreview && pptxPreview.slides.length > 0 ? (
+                    <div className="triage-zip-box">
+                      {pptxPreview.slides.slice(0, 5).map((sl) => (
+                        <div key={sl.number} className="triage-zip-item">
+                          <strong>Slide {sl.number}:</strong> {sl.title}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (current.extension.toUpperCase() === "CSV" ||
+                      current.extension.toUpperCase() === "TSV") &&
+                    (current.fullText || current.previewText) ? (
+                    (() => {
+                      const tbl = parseDelimitedTable(
+                        current.fullText ?? current.previewText ?? "",
+                        current.extension.toUpperCase() === "TSV" ? "\t" : ",",
+                        20
+                      );
+                      return tbl.rows.length > 0 ? (
+                        <div className="peek-table-wrap triage-table-wrap">
+                          <table className="peek-table">
+                            <thead>
+                              <tr>
+                                {tbl.rows[0].map((c, ci) => (
+                                  <th key={ci}>{c || `Col ${ci + 1}`}</th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {tbl.rows.slice(1).map((row, ri) => (
+                                <tr key={ri}>
+                                  {row.map((c, ci) => (
+                                    <td key={ci}>{c}</td>
+                                  ))}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : null;
+                    })()
+                  ) : current.extension.toUpperCase() === "MD" &&
+                    current.kind !== "note" &&
+                    (current.fullText || current.previewText) ? (
+                    <article
+                      className="peek-docx triage-docx-preview"
+                      dangerouslySetInnerHTML={{
+                        __html: renderMarkdownPreviewHtml(
+                          current.fullText ?? current.previewText ?? ""
+                        ),
+                      }}
                     />
                   ) : (TEXT_PREVIEW_EXTENSIONS.has(current.extension.toUpperCase()) ||
                       current.kind === "note") &&

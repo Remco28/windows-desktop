@@ -146,6 +146,11 @@ function isEditableElement(target: EventTarget | null): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || target.isContentEditable;
 }
 
+function isMediaElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.tagName === "VIDEO" || target.tagName === "AUDIO";
+}
+
 export function App() {
   const backend = useMemo(() => createDeskBackend(), []);
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -660,6 +665,7 @@ export function App() {
       const mod = e.ctrlKey || e.metaKey;
 
       if (e.code === "Space") {
+        if (isMediaElement(e.target)) return;
         e.preventDefault();
         if (peekCardId) {
           setPeekCardId(null);
