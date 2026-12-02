@@ -32,6 +32,7 @@ pub struct FileEntryDto {
 const IGNORED_NAMES: &[&str] = &["desktop.ini", "thumbs.db", ".ds_store"];
 const TEXT_EXTENSIONS: &[&str] = &[
     "MD", "TXT", "JSON", "CSV", "LOG", "YAML", "YML", "TOML", "INI", "XML",
+    "HTML", "HTM", "CSS", "JS", "TS", "TSX", "JSX", "PY", "RS", "SQL", "SH", "PS1", "BAT",
 ];
 const NOTE_PREFIX: &str = "note-";
 const MAX_READ_FILE_BYTES: u64 = 32 * 1024 * 1024;
@@ -159,7 +160,8 @@ pub fn scan_desk_directory(root: &Path) -> Result<Vec<FileEntryDto>, String> {
         };
 
         // Enable real Windows icons on .lnk shortcuts too; for cloud-only files use cache-only thumbnails.
-        let thumbnail_url = if is_note {
+        // Skip shell bitmaps on text files so cards & Peek render crisp selectable text instead of tiny 256px screenshots.
+        let thumbnail_url = if is_note || TEXT_EXTENSIONS.contains(&ext_upper.as_str()) {
             None
         } else if is_shortcut {
             thumbnails::shell_thumbnail_data_url(&path, modified_at_ms, cloud_only)

@@ -13,6 +13,10 @@ import {
   X,
 } from "lucide-react";
 import type { FileEntry, PinnedCabinet, StackData } from "../backend/types";
+import {
+  TEXT_PREVIEW_EXTENSIONS,
+  renderDocxPeekHtml,
+} from "../preview/docxPreview";
 import { renderPdfPeekPages } from "../preview/pdfPreview";
 import { formatRelativeAge } from "./DrawerPanel";
 
@@ -62,6 +66,8 @@ export function TriageModal({
   const [newStackName, setNewStackName] = useState("");
   const [pdfPageOne, setPdfPageOne] = useState<string | null>(null);
   const [pdfLoading, setPdfLoading] = useState(false);
+  const [docxHtml, setDocxHtml] = useState<string | null>(null);
+  const [docxLoading, setDocxLoading] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -79,26 +85,49 @@ export function TriageModal({
   useEffect(() => {
     setPdfPageOne(null);
     setPdfLoading(false);
-    if (!open || !current || current.extension.toUpperCase() !== "PDF") return;
-    if (current.isCloudOnly) return;
+    setDocxHtml(null);
+    setDocxLoading(false);
+    if (!open || !current || current.isCloudOnly) return;
 
+    const ext = current.extension.toUpperCase();
     let cancelled = false;
-    setPdfLoading(true);
-    loadFileBase64(current)
-      .then(async (b64) => {
-        if (cancelled || !b64) {
+
+    if (ext === "PDF") {
+      setPdfLoading(true);
+      loadFileBase64(current)
+        .then(async (b64) => {
+          if (cancelled || !b64) {
+            if (!cancelled) setPdfLoading(false);
+            return;
+          }
+          const rendered = await renderPdfPeekPages(b64, 1);
+          if (!cancelled) {
+            setPdfPageOne(rendered.pages[0] ?? null);
+            setPdfLoading(false);
+          }
+        })
+        .catch(() => {
           if (!cancelled) setPdfLoading(false);
-          return;
-        }
-        const rendered = await renderPdfPeekPages(b64, 1);
-        if (!cancelled) {
-          setPdfPageOne(rendered.pages[0] ?? null);
-          setPdfLoading(false);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setPdfLoading(false);
-      });
+        });
+    } else if (ext === "DOCX") {
+      setDocxLoading(true);
+      const cacheKey = `${current.id}:${current.modifiedAtMs}`;
+      loadFileBase64(current)
+        .then(async (b64) => {
+          if (cancelled || !b64) {
+            if (!cancelled) setDocxLoading(false);
+            return;
+          }
+          const html = await renderDocxPeekHtml(cacheKey, b64);
+          if (!cancelled) {
+            setDocxHtml(html);
+            setDocxLoading(false);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setDocxLoading(false);
+        });
+    }
 
     return () => {
       cancelled = true;
@@ -249,6 +278,19 @@ export function TriageModal({
                       alt={current.fileName}
                       className="triage-preview-img"
                     />
+                  ) : docxLoading ? (
+                    <div className="empty-hint">Rendering Word document…</div>
+                  ) : docxHtml && docxHtml.trim().length > 0 ? (
+                    <article
+                      className="peek-docx triage-docx-preview"
+                      dangerouslySetInnerHTML={{ __html: docxHtml }}
+                    />
+                  ) : (TEXT_PREVIEW_EXTENSIONS.has(current.extension.toUpperCase()) ||
+                      current.kind === "note") &&
+                    (current.fullText || current.previewText) ? (
+                    <pre className="triage-text-preview">
+                      {current.fullText ?? current.previewText}
+                    </pre>
                   ) : current.thumbnailUrl ? (
                     <img
                       src={current.thumbnailUrl}

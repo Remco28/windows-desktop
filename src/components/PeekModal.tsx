@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
 import { Cloud, ExternalLink, Folder, Pencil, X } from "lucide-react";
 import type { FileEntry } from "../backend/types";
+import {
+  TEXT_PREVIEW_EXTENSIONS,
+  decodeBase64Utf8,
+  renderDocxPeekHtml,
+} from "../preview/docxPreview";
 import { renderPdfPeekPages } from "../preview/pdfPreview";
 
 interface PeekModalProps {
@@ -43,6 +48,13 @@ export function PeekModal({
   const [pdfLoading, setPdfLoading] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
 
+  const [docxHtml, setDocxHtml] = useState<string | null>(null);
+  const [docxLoading, setDocxLoading] = useState(false);
+  const [docxError, setDocxError] = useState<string | null>(null);
+
+  const [loadedText, setLoadedText] = useState<string | null>(null);
+  const [textLoading, setTextLoading] = useState(false);
+
   useEffect(() => {
     setEditing(false);
     setDraft(entry?.fullText ?? entry?.previewText ?? "");
@@ -50,29 +62,76 @@ export function PeekModal({
     setPdfTotalPages(0);
     setPdfError(null);
     setPdfLoading(false);
+    setDocxHtml(null);
+    setDocxError(null);
+    setDocxLoading(false);
+    setLoadedText(null);
+    setTextLoading(false);
 
-    if (!entry || entry.extension.toUpperCase() !== "PDF") return;
-
+    if (!entry) return;
+    const ext = entry.extension.toUpperCase();
     let cancelled = false;
-    setPdfLoading(true);
-    loadFileBase64(entry)
-      .then(async (b64) => {
-        if (cancelled) return;
-        if (!b64) {
+
+    if (ext === "PDF") {
+      setPdfLoading(true);
+      loadFileBase64(entry)
+        .then(async (b64) => {
+          if (cancelled) return;
+          if (!b64) {
+            setPdfLoading(false);
+            return;
+          }
+          const rendered = await renderPdfPeekPages(b64, 16);
+          if (cancelled) return;
+          setPdfPages(rendered.pages);
+          setPdfTotalPages(rendered.totalPages);
           setPdfLoading(false);
-          return;
-        }
-        const rendered = await renderPdfPeekPages(b64, 16);
-        if (cancelled) return;
-        setPdfPages(rendered.pages);
-        setPdfTotalPages(rendered.totalPages);
-        setPdfLoading(false);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setPdfError(err instanceof Error ? err.message : "Could not render PDF preview");
-        setPdfLoading(false);
-      });
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setPdfError(err instanceof Error ? err.message : "Could not render PDF preview");
+          setPdfLoading(false);
+        });
+    } else if (ext === "DOCX") {
+      setDocxLoading(true);
+      const cacheKey = `${entry.id}:${entry.modifiedAtMs}`;
+      loadFileBase64(entry)
+        .then(async (b64) => {
+          if (cancelled) return;
+          if (!b64) {
+            setDocxLoading(false);
+            return;
+          }
+          const html = await renderDocxPeekHtml(cacheKey, b64);
+          if (cancelled) return;
+          setDocxHtml(html);
+          setDocxLoading(false);
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setDocxError(
+            err instanceof Error ? err.message : "Could not render Word document preview"
+          );
+          setDocxLoading(false);
+        });
+    } else if (
+      entry.kind !== "note" &&
+      TEXT_PREVIEW_EXTENSIONS.has(ext) &&
+      (!entry.fullText || entry.sizeBytes > 24_000)
+    ) {
+      setTextLoading(true);
+      loadFileBase64(entry)
+        .then((b64) => {
+          if (cancelled) return;
+          if (b64) {
+            setLoadedText(decodeBase64Utf8(b64));
+          }
+          setTextLoading(false);
+        })
+        .catch(() => {
+          if (!cancelled) setTextLoading(false);
+        });
+    }
 
     return () => {
       cancelled = true;
@@ -87,7 +146,11 @@ export function PeekModal({
     setEditing(false);
   }
 
-  const isPdf = entry.extension.toUpperCase() === "PDF";
+  const extUpper = entry.extension.toUpperCase();
+  const isPdf = extUpper === "PDF";
+  const isDocx = extUpper === "DOCX";
+  const isTextFile = entry.kind === "note" || TEXT_PREVIEW_EXTENSIONS.has(extUpper);
+  const resolvedText = loadedText ?? entry.fullText ?? entry.previewText ?? null;
 
   return (
     <div
@@ -213,6 +276,30 @@ export function PeekModal({
               <div className="peek-folder-name">Could not render PDF inline</div>
               <div className="peek-folder-meta">{pdfError}</div>
             </div>
+          ) : isDocx && docxLoading ? (
+            <div className="peek-folder-summary">
+              <div className="peek-folder-name">Rendering Word document…</div>
+              <div className="peek-folder-meta">{entry.fileName}</div>
+            </div>
+          ) : isDocx && docxHtml && docxHtml.trim().length > 0 ? (
+            <article
+              className="peek-docx"
+              dangerouslySetInnerHTML={{ __html: docxHtml }}
+            />
+          ) : isDocx && docxError ? (
+            <div className="peek-folder-summary">
+              <div className="peek-folder-name">Could not render Word document inline</div>
+              <div className="peek-folder-meta">{docxError}</div>
+            </div>
+          ) : isTextFile && textLoading && !resolvedText ? (
+            <div className="peek-folder-summary">
+              <div className="peek-folder-name">Loading text preview…</div>
+              <div className="peek-folder-meta">{entry.fileName}</div>
+            </div>
+          ) : isTextFile && resolvedText !== null ? (
+            <pre className="peek-text">
+              {resolvedText.length > 0 ? resolvedText : "(Empty file)"}
+            </pre>
           ) : entry.thumbnailUrl ? (
             <div className="peek-image-wrap">
               <img
@@ -238,7 +325,7 @@ export function PeekModal({
             </div>
           ) : (
             <pre className="peek-text">
-              {entry.fullText ?? entry.previewText ?? "No preview available for this file."}
+              {resolvedText ?? "No preview available for this file."}
             </pre>
           )}
         </div>

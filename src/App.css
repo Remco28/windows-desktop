@@ -1135,9 +1135,9 @@
 }
 
 .peek-dialog {
-  width: 640px;
+  width: min(840px, 88vw);
   max-width: 100%;
-  max-height: 82%;
+  max-height: 86vh;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -1191,21 +1191,105 @@
 
 .peek-content {
   flex: 1;
-  min-height: 180px;
+  min-height: 220px;
   overflow-y: auto;
-  padding: var(--space-4);
+  padding: var(--space-6);
   background: var(--card-bg);
 }
 
 .peek-text {
   margin: 0;
   font-family: var(--font-ui);
-  font-size: var(--text-body);
-  line-height: 1.6;
+  font-size: var(--text-title);
+  line-height: 1.65;
   color: var(--ink);
   white-space: pre-wrap;
   word-break: break-word;
   user-select: text;
+}
+
+.peek-docx {
+  font-family: var(--font-ui);
+  font-size: var(--text-title);
+  line-height: 1.65;
+  color: var(--ink);
+  user-select: text;
+  word-break: break-word;
+}
+
+.peek-docx h1,
+.peek-docx h2,
+.peek-docx h3,
+.peek-docx h4 {
+  margin: var(--space-4) 0 var(--space-2);
+  font-weight: var(--weight-semibold);
+  color: var(--ink);
+  line-height: 1.3;
+}
+
+.peek-docx h1 {
+  font-size: var(--text-display);
+}
+
+.peek-docx h2,
+.peek-docx h3 {
+  font-size: var(--text-title);
+}
+
+.peek-docx p {
+  margin: 0 0 var(--space-3);
+}
+
+.peek-docx ul,
+.peek-docx ol {
+  margin: 0 0 var(--space-3);
+  padding-left: var(--space-6);
+}
+
+.peek-docx li {
+  margin-bottom: var(--space-1);
+}
+
+.peek-docx table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: var(--space-3) 0;
+  font-size: var(--text-body);
+}
+
+.peek-docx th,
+.peek-docx td {
+  border: 1px solid var(--border);
+  padding: var(--space-2);
+  text-align: left;
+  vertical-align: top;
+}
+
+.peek-docx th {
+  background: var(--surface);
+  font-weight: var(--weight-semibold);
+}
+
+.peek-docx img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-sm);
+}
+
+.peek-docx blockquote {
+  margin: var(--space-3) 0;
+  padding: var(--space-2) var(--space-4);
+  border-left: 3px solid var(--accent);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.triage-docx-preview {
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  padding: var(--space-3);
+  font-size: var(--text-body);
 }
 
 .peek-image-wrap {
@@ -1216,7 +1300,7 @@
 
 .peek-image {
   max-width: 100%;
-  max-height: 460px;
+  max-height: 70vh;
   border-radius: var(--radius-sm);
   object-fit: contain;
 }
