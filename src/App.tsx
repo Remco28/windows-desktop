@@ -11,6 +11,7 @@ import {
   AlarmClock,
   Archive,
   ArrowLeft,
+  ArrowUpToLine,
   Clock,
   Eye,
   EyeOff,
@@ -33,6 +34,7 @@ import {
   type PinnedCabinet,
   type StackData,
   type StackMemberLayout,
+  type StackViewMode,
   type TransferRecord,
 } from "./backend/types";
 import { AiOrganizeModal } from "./components/AiOrganizeModal";
@@ -65,19 +67,26 @@ import {
   clamp,
   createHistory,
   createStackFromDrawerCard,
+  cycleStackTopCard,
   detachStackMember,
   detachStackMembers,
   detectAndRecoverClutteredPileup,
   ensureNormalizedMetadata,
   findCardStack,
   findOpenDeskSlot,
+  findSpatialNeighborCard,
   getDrawerIds,
   getMaxDeskZ,
   getReadingOrderRange,
-  getTabReadingOrderRange,
   getStackFootprint,
+  getStackMemberRenderLayout,
+  getStackTopCardId,
+  getStackViewMode,
+  getTabReadingOrderIds,
+  getTabReadingOrderRange,
   getZPositionBounds,
   groupLooseCardsIntoStack,
+  isMemberStuckOut,
   mergeStacks,
   moveLooseCard,
   moveLooseCardsBatch,
@@ -87,6 +96,7 @@ import {
   normToCardPx,
   normToStackPx,
   nudgeStackMember,
+  nudgeStackMemberToLoose,
   placeDrawerCardOnDesk,
   pushMetadata,
   reconcileEntriesWithMetadata,
@@ -99,18 +109,21 @@ import {
   reorderStackMemberZ,
   replaceMetadata,
   setStackColor,
+  setStackTopCard,
+  setStackViewMode,
   snoozeStack,
   stackPxToNorm,
   sweepLooseToDrawer,
   sweepStaleLooseToDrawer,
-  tidyStack,
   toggleLooseCardPreview,
   toggleStackPreviews,
+  toggleStickOutStackMember,
   undoHistory,
   ungroupStack,
   wakeExpiredStacks,
   wakeStack,
   type AiStackPlan,
+  type CursorDirection,
   type DeskHistory,
   type ViewportSize,
   type ZDirection,
@@ -206,10 +219,12 @@ export function App() {
 
   // Selection, focus, clipboard & inline editing
   const [focusedStackId, setFocusedStackId] = useState<string | null>(null);
+  const [stackCardsPopoverId, setStackCardsPopoverId] = useState<string | null>(null);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [selectedMulti, setSelectedMulti] = useState<Set<string>>(() => new Set());
   const [cutCardIds, setCutCardIds] = useState<Set<string>>(() => new Set());
   const selectionAnchorRef = useRef<string | null>(null);
+  const cursorCardIdRef = useRef<string | null>(null);
   const [editingStackId, setEditingStackId] = useState<string | null>(null);
   const [editingNoteCardId, setEditingNoteCardId] = useState<string | null>(null);
   const [renamingCardId, setRenamingCardId] = useState<string | null>(null);
@@ -525,8 +540,11 @@ export function App() {
     setOpenTabs((prev) => (prev.includes(stackId) ? prev : [...prev, stackId]));
     setActiveTab(stackId);
     setFocusedStackId(null);
+    setStackCardsPopoverId(null);
     setSelectedCardId(null);
     setSelectedMulti(new Set());
+    selectionAnchorRef.current = null;
+    cursorCardIdRef.current = null;
     setContextMenu(null);
   }, []);
 
@@ -579,13 +597,32 @@ export function App() {
 
   const handleReorderCurrentSelection = useCallback(
     (direction: ZDirection) => {
-      if (!metadata || activeTab !== "desk") return;
+      if (!metadata) return;
+
+      if (activeTab !== "desk") {
+        if (direction === "front") {
+          const singleId =
+            selectedCardId ??
+            (selectedMulti.size === 1 ? Array.from(selectedMulti)[0] : null);
+          if (singleId) {
+            const tabStack = metadata.stacks.find((s) => s.id === activeTab);
+            if (tabStack && tabStack.members.some((m) => m.cardId === singleId)) {
+              commitMetadata((prev) => setStackTopCard(prev, activeTab, singleId));
+              const name = entriesRef.current.find((e) => e.id === singleId)?.fileName ?? "Card";
+              notify(`Set "${name}" as top of "${tabStack.label}"`);
+            }
+          }
+        }
+        return;
+      }
 
       if (focusedStackId && selectedCardId) {
         const hit = findCardStack(metadata, selectedCardId);
         if (hit && hit.stack.id === focusedStackId) {
           commitMetadata((prev) =>
-            reorderStackMemberZ(prev, focusedStackId, selectedCardId, direction)
+            direction === "front"
+              ? setStackTopCard(prev, focusedStackId, selectedCardId)
+              : reorderStackMemberZ(prev, focusedStackId, selectedCardId, direction)
           );
           return;
         }
@@ -604,7 +641,7 @@ export function App() {
         );
       }
     },
-    [activeTab, commitMetadata, focusedStackId, metadata, selectedCardId]
+    [activeTab, commitMetadata, focusedStackId, metadata, notify, selectedCardId, selectedMulti]
   );
 
   const handleCopyOrCutSelected = useCallback(
@@ -657,12 +694,209 @@ export function App() {
     }
   }, [backend, notify, refreshDeskSnapshot]);
 
+  const handleOpenEntry = useCallback(
+    async (entry: FileEntry) => {
+      if (entry.kind === "note") {
+        setEditingNoteCardId(entry.id);
+        return;
+      }
+      notify(await backend.openEntry(entry));
+    },
+    [backend, notify]
+  );
+
+  const handleCycleStackCard = useCallback(
+    (stackId: string, direction: "next" | "prev") => {
+      let nextTopId: string | null = null;
+      commitMetadata((prev) => {
+        const next = cycleStackTopCard(prev, stackId, direction);
+        const updatedStack = next.stacks.find((s) => s.id === stackId);
+        nextTopId = updatedStack ? getStackTopCardId(updatedStack) : null;
+        return next;
+      });
+      if (nextTopId) {
+        setSelectedCardId(nextTopId);
+        cursorCardIdRef.current = nextTopId;
+      }
+    },
+    [commitMetadata]
+  );
+
   // Global keyboard shortcuts
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (isEditableElement(e.target)) return;
 
       const mod = e.ctrlKey || e.metaKey;
+      const modalBlocking =
+        aiOrganizeOpen || triageOpen || Boolean(peekCardId) || Boolean(snoozePickerStackId);
+
+      // Cursor (arrow) key navigation in Stack Tabs, focused Stacks (riffle), and loose Desk cards
+      if (
+        !modalBlocking &&
+        !renamingCardId &&
+        !editingNoteCardId &&
+        !editingStackId &&
+        metadata
+      ) {
+        const arrowMap: Record<string, CursorDirection> = {
+          ArrowUp: "up",
+          ArrowDown: "down",
+          ArrowLeft: "left",
+          ArrowRight: "right",
+        };
+        const dir = arrowMap[e.key];
+
+        if (
+          activeTab === "desk" &&
+          focusedStackId &&
+          (e.key === "PageDown" ||
+            e.key === "PageUp" ||
+            (e.altKey && (dir === "down" || dir === "right" || dir === "up" || dir === "left")) ||
+            (!mod && !e.shiftKey && !e.altKey && Boolean(dir)))
+        ) {
+          const isNext =
+            e.key === "PageDown" || dir === "down" || dir === "right";
+          e.preventDefault();
+          setContextMenu(null);
+          handleCycleStackCard(focusedStackId, isNext ? "next" : "prev");
+          return;
+        }
+
+        if (dir && !mod && !e.altKey) {
+          const curDims = dimsRef.current;
+          const byId = new Map(entriesRef.current.map((item) => [item.id, item]));
+          const sizeFor = (id: string) => {
+            const ent = byId.get(id);
+            if (!ent) return { w: curDims.width, h: curDims.height };
+            if (ent.kind === "note") return { w: curDims.noteWidth, h: curDims.noteHeight };
+            if (ent.kind === "shortcut")
+              return { w: curDims.shortcutWidth, h: curDims.shortcutHeight };
+            return { w: curDims.width, h: curDims.height };
+          };
+
+          if (activeTab !== "desk") {
+            const tabStack = metadata.stacks.find((s) => s.id === activeTab);
+            if (tabStack && tabStack.members.length > 0) {
+              e.preventDefault();
+              setContextMenu(null);
+              const positioned = tabStack.members.map((m) => {
+                const sz = sizeFor(m.cardId);
+                return {
+                  id: m.cardId,
+                  cx: m.tabX + sz.w / 2,
+                  cy: m.tabY + sz.h / 2,
+                };
+              });
+              const currentId =
+                (cursorCardIdRef.current &&
+                tabStack.members.some((m) => m.cardId === cursorCardIdRef.current)
+                  ? cursorCardIdRef.current
+                  : null) ??
+                (selectedCardId &&
+                tabStack.members.some((m) => m.cardId === selectedCardId)
+                  ? selectedCardId
+                  : null) ??
+                (selectedMulti.size === 1 ? Array.from(selectedMulti)[0] : null);
+
+              const nextId = findSpatialNeighborCard(positioned, currentId, dir);
+              if (nextId) {
+                cursorCardIdRef.current = nextId;
+                if (e.shiftKey) {
+                  const anchor = selectionAnchorRef.current ?? currentId ?? nextId;
+                  selectionAnchorRef.current = anchor;
+                  const range = getTabReadingOrderRange(tabStack, anchor, nextId);
+                  setSelectedMulti(new Set(range));
+                  setSelectedCardId(range.length === 1 ? range[0] : null);
+                } else {
+                  selectionAnchorRef.current = nextId;
+                  setSelectedCardId(nextId);
+                  setSelectedMulti(new Set());
+                }
+              }
+              return;
+            }
+          } else if (!focusedStackId) {
+            const looseIds = Object.keys(metadata.cards);
+            if (looseIds.length > 0) {
+              e.preventDefault();
+              setContextMenu(null);
+              const vp = viewportRef.current;
+              const positioned = looseIds.map((id) => {
+                const layout = metadata.cards[id];
+                const sz = sizeFor(id);
+                const px = normToCardPx(layout.x, layout.y, vp, sz.w, sz.h);
+                return { id, cx: px.x + sz.w / 2, cy: px.y + sz.h / 2 };
+              });
+              const currentId =
+                (cursorCardIdRef.current && metadata.cards[cursorCardIdRef.current]
+                  ? cursorCardIdRef.current
+                  : null) ??
+                (selectedCardId && metadata.cards[selectedCardId]
+                  ? selectedCardId
+                  : null) ??
+                (selectedMulti.size === 1 ? Array.from(selectedMulti)[0] : null);
+
+              const nextId = findSpatialNeighborCard(positioned, currentId, dir);
+              if (nextId) {
+                cursorCardIdRef.current = nextId;
+                if (e.shiftKey) {
+                  const anchor = selectionAnchorRef.current ?? currentId ?? nextId;
+                  selectionAnchorRef.current = anchor;
+                  const range = getReadingOrderRange(metadata, looseIds, anchor, nextId);
+                  setSelectedMulti(new Set(range));
+                  setSelectedCardId(range.length === 1 ? range[0] : null);
+                } else {
+                  selectionAnchorRef.current = nextId;
+                  setSelectedCardId(nextId);
+                  setSelectedMulti(new Set());
+                }
+              }
+              return;
+            }
+          }
+        }
+
+        if ((e.key === "Home" || e.key === "End") && !mod && !e.altKey && activeTab !== "desk") {
+          const tabStack = metadata.stacks.find((s) => s.id === activeTab);
+          if (tabStack && tabStack.members.length > 0) {
+            e.preventDefault();
+            setContextMenu(null);
+            const ordered = getTabReadingOrderIds(tabStack);
+            const targetId = e.key === "Home" ? ordered[0] : ordered[ordered.length - 1];
+            cursorCardIdRef.current = targetId;
+            if (e.shiftKey) {
+              const anchor = selectionAnchorRef.current ?? selectedCardId ?? targetId;
+              selectionAnchorRef.current = anchor;
+              const range = getTabReadingOrderRange(tabStack, anchor, targetId);
+              setSelectedMulti(new Set(range));
+              setSelectedCardId(range.length === 1 ? range[0] : null);
+            } else {
+              selectionAnchorRef.current = targetId;
+              setSelectedCardId(targetId);
+              setSelectedMulti(new Set());
+            }
+            return;
+          }
+        }
+
+        if (e.key === "Enter" && !mod && !e.altKey && !e.shiftKey && !contextMenu) {
+          const singleId =
+            selectedCardId ?? (selectedMulti.size === 1 ? Array.from(selectedMulti)[0] : null);
+          if (singleId) {
+            const ent = entriesRef.current.find((item) => item.id === singleId);
+            if (ent) {
+              e.preventDefault();
+              void handleOpenEntry(ent);
+              return;
+            }
+          } else if (activeTab === "desk" && focusedStackId) {
+            e.preventDefault();
+            openStackTab(focusedStackId);
+            return;
+          }
+        }
+      }
 
       if (e.code === "Space") {
         if (isMediaElement(e.target)) return;
@@ -780,6 +1014,7 @@ export function App() {
         else if (peekCardId) setPeekCardId(null);
         else if (snoozePickerStackId) setSnoozePickerStackId(null);
         else if (contextMenu) setContextMenu(null);
+        else if (stackCardsPopoverId) setStackCardsPopoverId(null);
         else if (snoozedOpen || settingsOpen || drawerOpen || cabinetsOpen) {
           setSnoozedOpen(false);
           setSettingsOpen(false);
@@ -814,13 +1049,16 @@ export function App() {
     editingStackId,
     focusedStackId,
     handleCopyOrCutSelected,
+    handleCycleStackCard,
     handleGroupSelected,
+    handleOpenEntry,
     handlePasteFiles,
     handleRedo,
     handleReorderCurrentSelection,
     handleUndo,
     metadata,
     notify,
+    openStackTab,
     peekCardId,
     renamingCardId,
     selectedCardId,
@@ -828,6 +1066,7 @@ export function App() {
     settingsOpen,
     snoozePickerStackId,
     snoozedOpen,
+    stackCardsPopoverId,
     triageOpen,
   ]);
 
@@ -899,14 +1138,6 @@ export function App() {
       )
     );
     notify("Saved Note");
-  }
-
-  async function handleOpenEntry(entry: FileEntry) {
-    if (entry.kind === "note") {
-      setEditingNoteCardId(entry.id);
-      return;
-    }
-    notify(await backend.openEntry(entry));
   }
 
   async function handleTrashCard(entry: FileEntry) {
@@ -1718,6 +1949,7 @@ export function App() {
     if (e.button !== 0 || !historyRef.current) return;
     e.stopPropagation();
     setContextMenu(null);
+    setStackCardsPopoverId(null);
     setSnoozedOpen(false);
     setSettingsOpen(false);
     setCabinetsOpen(false);
@@ -1881,15 +2113,19 @@ export function App() {
 
     e.stopPropagation();
     setContextMenu(null);
+    setStackCardsPopoverId(null);
     setSnoozedOpen(false);
     setSettingsOpen(false);
     setCabinetsOpen(false);
     setRenamingCardId(null);
     setSelectedCardId(member.cardId);
+    cursorCardIdRef.current = member.cardId;
 
     const startMeta = historyRef.current.present;
-    const origDx = member.dx;
-    const origDy = member.dy;
+    const wasStacked = getStackViewMode(stack) === "stacked";
+    const startPose = getStackMemberRenderLayout(stack).get(member.cardId);
+    const origDx = startPose?.dx ?? member.dx;
+    const origDy = startPose?.dy ?? member.dy;
     const startX = e.clientX;
     const startY = e.clientY;
     let moved = false;
@@ -2003,6 +2239,21 @@ export function App() {
 
       const currentMeta = historyRef.current?.present;
       if (!currentMeta) return;
+      if (wasStacked) {
+        const loosened = nudgeStackMemberToLoose(
+          startMeta,
+          stack.id,
+          member.cardId,
+          lastDx,
+          lastDy
+        );
+        setHistory((prev) =>
+          prev ? pushMetadata({ ...prev, present: startMeta }, loosened) : prev
+        );
+        persist(loosened);
+        notify(`Switched "${stack.label}" to Loose view`);
+        return;
+      }
       setHistory((prev) =>
         prev ? pushMetadata({ ...prev, present: startMeta }, currentMeta) : prev
       );
@@ -2040,6 +2291,7 @@ export function App() {
         nextSet.add(member.cardId);
       }
       selectionAnchorRef.current = member.cardId;
+      cursorCardIdRef.current = member.cardId;
       setSelectedMulti(nextSet);
       setSelectedCardId(nextSet.size === 1 ? Array.from(nextSet)[0] : null);
       return;
@@ -2049,6 +2301,7 @@ export function App() {
     if (e.shiftKey) {
       const anchor = selectionAnchorRef.current ?? selectedCardId ?? member.cardId;
       const range = getTabReadingOrderRange(stack, anchor, member.cardId);
+      cursorCardIdRef.current = member.cardId;
       setSelectedMulti(new Set(range));
       setSelectedCardId(range.length === 1 ? range[0] : null);
       return;
@@ -2061,6 +2314,7 @@ export function App() {
 
     if (!isDraggingGroup) {
       selectionAnchorRef.current = member.cardId;
+      cursorCardIdRef.current = member.cardId;
       setSelectedCardId(member.cardId);
       setSelectedMulti(new Set());
     }
@@ -2189,6 +2443,7 @@ export function App() {
     if (e.target !== canvasRef.current) return;
 
     setContextMenu(null);
+    setStackCardsPopoverId(null);
     setSnoozedOpen(false);
     setSettingsOpen(false);
     setCabinetsOpen(false);
@@ -2197,6 +2452,7 @@ export function App() {
     setRenamingCardId(null);
     setFocusedStackId(null);
     setSelectedCardId(null);
+    cursorCardIdRef.current = null;
     if (!e.ctrlKey && !e.metaKey) {
       setSelectedMulti(new Set());
     }
@@ -2380,20 +2636,63 @@ export function App() {
         cardId,
       });
 
+      const memberObj = stack.members.find((m) => m.cardId === cardId);
+      const isStuckOut =
+        memberObj !== undefined &&
+        getStackViewMode(stack) === "loose" &&
+        isMemberStuckOut(memberObj);
+
       const zRows: ContextMenuRow[] = inTab
-        ? []
+        ? [
+            { kind: "divider", id: "d1" },
+            {
+              kind: "item",
+              id: "z-front",
+              label: bounds.isFront ? "Top of Stack (Active)" : "Set as Top of Stack",
+              disabled: bounds.isFront || hasMulti,
+              onSelect: () => {
+                commitMetadata((m) => setStackTopCard(m, stackId, cardId));
+                notify(`Set "${entry.fileName}" as top of "${stack.label}"`);
+              },
+            },
+          ]
         : [
             { kind: "divider", id: "d1" },
             {
               kind: "item",
               id: "z-front",
-              label: "Bring to Front of Stack",
+              label: bounds.isFront ? "Top of Stack (Active)" : "Set as Top of Stack",
               shortcut: "Ctrl+]",
               disabled: bounds.isFront,
-              onSelect: () =>
-                commitMetadata((m) =>
-                  reorderStackMemberZ(m, stackId, cardId, "front")
-                ),
+              onSelect: () => {
+                commitMetadata((m) => setStackTopCard(m, stackId, cardId));
+                notify(`Set "${entry.fileName}" as top of "${stack.label}"`);
+              },
+            },
+            {
+              kind: "item",
+              id: "stick-out-member",
+              label: isStuckOut
+                ? "Tuck Back into Stack"
+                : "Stick Out for Peeking (Loose)",
+              onSelect: () => {
+                let stuckOut = false;
+                commitMetadata((m) => {
+                  const res = toggleStickOutStackMember(
+                    m,
+                    stackId,
+                    cardId,
+                    dimsRef.current
+                  );
+                  stuckOut = res.stuckOut;
+                  return res.metadata;
+                });
+                notify(
+                  stuckOut
+                    ? `Stuck "${entry.fileName}" out for peeking`
+                    : `Tucked "${entry.fileName}" back in`
+                );
+              },
             },
             {
               kind: "item",
@@ -2560,6 +2859,9 @@ export function App() {
       const stack = metadata!.stacks.find((s) => s.id === stackId);
       if (!stack) return [];
       const bounds = getZPositionBounds(metadata!, { kind: "stack", id: stackId });
+      const curMode = getStackViewMode(stack);
+      const modeLabel = (mode: StackViewMode, title: string) =>
+        curMode === mode ? `✓ ${title}` : title;
 
       return [
         {
@@ -2570,6 +2872,23 @@ export function App() {
         },
         {
           kind: "item",
+          id: "browse-cards",
+          label: `Browse Cards (${stack.members.length})…`,
+          onSelect: () => {
+            setFocusedStackId(stackId);
+            setStackCardsPopoverId(stackId);
+          },
+        },
+        {
+          kind: "item",
+          id: "cycle-top",
+          label: "Cycle Top Card",
+          shortcut: "Alt+↓",
+          disabled: stack.members.length <= 1,
+          onSelect: () => handleCycleStackCard(stackId, "next"),
+        },
+        {
+          kind: "item",
           id: "rename",
           label: "Rename Stack",
           onSelect: () => {
@@ -2577,15 +2896,35 @@ export function App() {
             setEditingStackId(stackId);
           },
         },
+        { kind: "divider", id: "d-view" },
         {
           kind: "item",
-          id: "tidy",
-          label: "Tidy Offsets",
+          id: "view-stacked",
+          label: modeLabel("stacked", "Stacked View (Paper Pile)"),
           onSelect: () => {
-            commitMetadata((m) => tidyStack(m, stackId));
-            notify(`Tidied "${stack.label}"`);
+            commitMetadata((m) => setStackViewMode(m, stackId, "stacked"));
+            notify(`"${stack.label}" → Stacked view`);
           },
         },
+        {
+          kind: "item",
+          id: "view-loose",
+          label: modeLabel("loose", "Loose Stack View"),
+          onSelect: () => {
+            commitMetadata((m) => setStackViewMode(m, stackId, "loose"));
+            notify(`"${stack.label}" → Loose stack`);
+          },
+        },
+        {
+          kind: "item",
+          id: "view-fanned",
+          label: modeLabel("fanned", "Fanned View (Cascade)"),
+          onSelect: () => {
+            commitMetadata((m) => setStackViewMode(m, stackId, "fanned"));
+            notify(`"${stack.label}" → Fanned view`);
+          },
+        },
+        { kind: "divider", id: "d-view-end" },
         {
           kind: "item",
           id: "snooze",
@@ -3087,6 +3426,7 @@ export function App() {
         if (settingsOpen) setSettingsOpen(false);
         if (drawerOpen) setDrawerOpen(false);
         if (cabinetsOpen) setCabinetsOpen(false);
+        if (stackCardsPopoverId) setStackCardsPopoverId(null);
         if (contextMenu) setContextMenu(null);
       }}
     >
@@ -3284,7 +3624,17 @@ export function App() {
           setContextMenu({ x: e.clientX, y: e.clientY, target: { kind: "desk" } });
         }}
       >
-        {activeStackTab ? (
+        {activeStackTab ? (() => {
+          const tabTopCardId = getStackTopCardId(activeStackTab);
+          const tabSingleSelectedId =
+            selectedCardId && activeStackTab.members.some((m) => m.cardId === selectedCardId)
+              ? selectedCardId
+              : selectedMulti.size === 1 &&
+                  activeStackTab.members.some((m) => m.cardId === Array.from(selectedMulti)[0])
+                ? Array.from(selectedMulti)[0]
+                : null;
+          const isSelectedTop = Boolean(tabSingleSelectedId && tabSingleSelectedId === tabTopCardId);
+          return (
           <>
             <div
               className="stack-tab-subbar"
@@ -3304,6 +3654,28 @@ export function App() {
                 </span>
               </div>
               <div className="subbar-actions">
+                {tabSingleSelectedId && (
+                  <button
+                    type="button"
+                    className={`ui-btn${isSelectedTop ? " ui-btn-active" : ""}`}
+                    disabled={isSelectedTop}
+                    title={
+                      isSelectedTop
+                        ? "This card is already at the top of the stack"
+                        : "Set selected card as the top cover of this stack"
+                    }
+                    onClick={() => {
+                      commitMetadata((m) =>
+                        setStackTopCard(m, activeStackTab.id, tabSingleSelectedId)
+                      );
+                      const name = entryMap.get(tabSingleSelectedId)?.fileName ?? "Card";
+                      notify(`Set "${name}" as top of "${activeStackTab.label}"`);
+                    }}
+                  >
+                    <ArrowUpToLine size={15} strokeWidth={1.65} />
+                    {isSelectedTop ? "Top of Stack" : "Set as Top"}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="ui-btn"
@@ -3353,6 +3725,7 @@ export function App() {
                   x={member.tabX}
                   y={member.tabY}
                   zIndex={member.zIndex}
+                  isStackCover={member.cardId === tabTopCardId}
                   concealed={!metadata.showPreviews || activeStackTab.hidePreviews}
                   selected={selectedCardId === member.cardId || selectedMulti.has(member.cardId)}
                   dragging={draggingCardIds.has(member.cardId)}
@@ -3392,7 +3765,8 @@ export function App() {
               );
             })}
           </>
-        ) : (
+          );
+        })() : (
           <>
             {visibleStacks.map((stack) => {
               const stPx = normToStackPx(stack, viewport, dims);
@@ -3402,11 +3776,14 @@ export function App() {
                   stack={stack}
                   pxX={stPx.x}
                   pxY={stPx.y}
+                  viewportWidth={viewport.width}
+                  viewportHeight={viewport.height}
                   dims={dims}
                   entryMap={entryMap}
                   pdfThumbMap={pdfThumbMap}
                   globalShowPreviews={metadata.showPreviews}
                   focused={focusedStackId === stack.id}
+                  cardsPopoverOpen={stackCardsPopoverId === stack.id}
                   selectedCardId={selectedCardId}
                   draggingStack={draggingStackId === stack.id}
                   dropTarget={dropTargetStackId === stack.id}
@@ -3434,9 +3811,56 @@ export function App() {
                   }}
                   onOpenTab={() => openStackTab(stack.id)}
                   onSnooze={() => setSnoozePickerStackId(stack.id)}
-                  onTidy={() => {
-                    commitMetadata((m) => tidyStack(m, stack.id));
-                    notify(`Tidied "${stack.label}"`);
+                  onSetViewMode={(mode) => {
+                    commitMetadata((m) => setStackViewMode(m, stack.id, mode));
+                    const labels: Record<StackViewMode, string> = {
+                      stacked: "Stacked view",
+                      loose: "Loose stack",
+                      fanned: "Fanned view",
+                    };
+                    notify(`"${stack.label}" → ${labels[mode]}`);
+                  }}
+                  onToggleCardsPopover={() => {
+                    setFocusedStackId(stack.id);
+                    setStackCardsPopoverId((cur) => (cur === stack.id ? null : stack.id));
+                  }}
+                  onCloseCardsPopover={() => setStackCardsPopoverId(null)}
+                  onSetTopCard={(cardId) => {
+                    commitMetadata((m) => setStackTopCard(m, stack.id, cardId));
+                    setSelectedCardId(cardId);
+                    cursorCardIdRef.current = cardId;
+                    const name = entryMap.get(cardId)?.fileName ?? "Card";
+                    notify(`Set "${name}" as top of "${stack.label}"`);
+                  }}
+                  onCycleTopCard={(direction) => handleCycleStackCard(stack.id, direction)}
+                  onToggleStickOut={(cardId) => {
+                    let stuckOut = false;
+                    commitMetadata((m) => {
+                      const res = toggleStickOutStackMember(
+                        m,
+                        stack.id,
+                        cardId,
+                        dimsRef.current
+                      );
+                      stuckOut = res.stuckOut;
+                      return res.metadata;
+                    });
+                    setSelectedCardId(cardId);
+                    const name = entryMap.get(cardId)?.fileName ?? "Card";
+                    notify(
+                      stuckOut
+                        ? `Stuck "${name}" out for peeking`
+                        : `Tucked "${name}" back in`
+                    );
+                  }}
+                  onPeekCard={(cardId) => {
+                    setSelectedCardId(cardId);
+                    setPeekCardId(cardId);
+                  }}
+                  onSelectCard={(cardId) => {
+                    setFocusedStackId(stack.id);
+                    setSelectedCardId(cardId);
+                    cursorCardIdRef.current = cardId;
                   }}
                   onTogglePreviews={() => {
                     commitMetadata((m) => toggleStackPreviews(m, stack.id));
@@ -3447,6 +3871,7 @@ export function App() {
                       ungroupStack(m, stack.id, viewportRef.current, dimsRef.current)
                     );
                     setFocusedStackId(null);
+                    setStackCardsPopoverId(null);
                     notify(`Ungrouped "${stack.label}"`);
                   }}
                   onCommitNote={(cardId, content) => void handleSaveNote(cardId, content)}

@@ -5,10 +5,26 @@ import type {
   LegacyDeskMetadataV1,
   StackData,
   StackMemberLayout,
+  StackViewMode,
 } from "../backend/types";
 import { DEFAULT_THEME_ID } from "../theme/presets";
 
 export type ZDirection = "forward" | "backward" | "front" | "back";
+export type CursorDirection = "up" | "down" | "left" | "right";
+
+export interface PositionedCard {
+  id: string;
+  cx: number;
+  cy: number;
+}
+
+export interface StackMemberRenderPose {
+  dx: number;
+  dy: number;
+  rotation: number;
+  visible: boolean;
+  depthFromTop: number;
+}
 
 export interface ViewportSize {
   width: number;
@@ -311,12 +327,128 @@ export function cardPxToNorm(
   };
 }
 
+const STACKED_MAX_VISIBLE_SHEETS = 6;
+const STACKED_SHEET_ANGLES = [-0.9, 0.7, -0.6, 0.9, -0.4];
+
+function hashCardId(cardId: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < cardId.length; i++) {
+    h ^= cardId.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function deterministicUnit(cardId: string, salt = 0): number {
+  const h = hashCardId(`${cardId}:${salt}`);
+  return (h % 10_000) / 10_000;
+}
+
+export function getStackViewMode(stack: StackData): StackViewMode {
+  return stack.viewMode ?? "stacked";
+}
+
+export function getStackTopCardId(stack: StackData): string | null {
+  if (stack.members.length === 0) return null;
+  let top = stack.members[0];
+  for (let i = 1; i < stack.members.length; i++) {
+    if (stack.members[i].zIndex >= top.zIndex) {
+      top = stack.members[i];
+    }
+  }
+  return top.cardId;
+}
+
+export function isMemberStuckOut(member: StackMemberLayout): boolean {
+  return Math.hypot(member.dx, member.dy) >= 52;
+}
+
+/**
+ * Single source of truth for where each member renders inside a Stack on the Desk.
+ * - "stacked": compact physical paper pile (cover at 0,0, up to 5 crisp underlying sheet edges).
+ * - "loose": organic askew pile preserving personal offsets & stuck-out peeking cards.
+ * - "fanned": crisp diagonal cascade (classic Tidy view).
+ */
+export function getStackMemberRenderLayout(
+  stack: StackData
+): Map<string, StackMemberRenderPose> {
+  const mode = getStackViewMode(stack);
+  const ordered = [...stack.members].sort((a, b) => a.zIndex - b.zIndex);
+  const total = ordered.length;
+  const poses = new Map<string, StackMemberRenderPose>();
+
+  if (mode === "stacked") {
+    ordered.forEach((m, idx) => {
+      const depthFromTop = total - 1 - idx;
+      if (depthFromTop === 0) {
+        poses.set(m.cardId, { dx: 0, dy: 0, rotation: 0, visible: true, depthFromTop: 0 });
+      } else if (depthFromTop < STACKED_MAX_VISIBLE_SHEETS) {
+        const step = depthFromTop * 3;
+        const rot = STACKED_SHEET_ANGLES[(depthFromTop - 1) % STACKED_SHEET_ANGLES.length];
+        poses.set(m.cardId, {
+          dx: step,
+          dy: step,
+          rotation: rot,
+          visible: true,
+          depthFromTop,
+        });
+      } else {
+        const cap = (STACKED_MAX_VISIBLE_SHEETS - 1) * 3;
+        poses.set(m.cardId, {
+          dx: cap,
+          dy: cap,
+          rotation: 0,
+          visible: false,
+          depthFromTop,
+        });
+      }
+    });
+    return poses;
+  }
+
+  if (mode === "loose") {
+    ordered.forEach((m, idx) => {
+      const depthFromTop = total - 1 - idx;
+      const u = deterministicUnit(m.cardId, 17) * 2 - 1; // -1..1
+      const maxAngle = depthFromTop === 0 ? 1.4 : 4.2;
+      const rotation = Math.round(u * maxAngle * 10) / 10;
+      poses.set(m.cardId, {
+        dx: m.dx,
+        dy: m.dy,
+        rotation,
+        visible: true,
+        depthFromTop,
+      });
+    });
+    return poses;
+  }
+
+  // "fanned"
+  ordered.forEach((m, idx) => {
+    const depthFromTop = total - 1 - idx;
+    poses.set(m.cardId, {
+      dx: m.dx,
+      dy: m.dy,
+      rotation: 0,
+      visible: true,
+      depthFromTop,
+    });
+  });
+  return poses;
+}
+
 export function getStackFootprint(
   stack: StackData,
   dims: CardDimensions
 ): { width: number; height: number } {
-  const maxDx = stack.members.reduce((m, it) => Math.max(m, it.dx), 0);
-  const maxDy = stack.members.reduce((m, it) => Math.max(m, it.dy), 0);
+  const poses = getStackMemberRenderLayout(stack);
+  let maxDx = 0;
+  let maxDy = 0;
+  for (const pose of poses.values()) {
+    if (!pose.visible) continue;
+    if (pose.dx > maxDx) maxDx = pose.dx;
+    if (pose.dy > maxDy) maxDy = pose.dy;
+  }
   return {
     width: dims.width + Math.max(0, maxDx),
     height: dims.height + Math.max(0, maxDy),
@@ -664,6 +796,7 @@ export function groupLooseCardsIntoStack(
     id: stackId,
     label: options.label ?? "New Stack",
     color: options.color,
+    viewMode: "stacked",
     x: anchorNx,
     y: anchorNy,
     zIndex: getMaxDeskZ(meta) + 1,
@@ -891,25 +1024,301 @@ export function ungroupStack(
   };
 }
 
-export function tidyStack(meta: DeskMetadata, stackId: string): DeskMetadata {
+const LOOSE_RING_SLOTS: ReadonlyArray<{ dx: number; dy: number }> = [
+  { dx: 24, dy: 8 },
+  { dx: -10, dy: 16 },
+  { dx: 16, dy: 26 },
+  { dx: 30, dy: -4 },
+  { dx: -8, dy: 28 },
+  { dx: 28, dy: 22 },
+  { dx: 4, dy: -8 },
+];
+
+function computeLooseCoreOffset(cardId: string): { dx: number; dy: number } {
+  const ux = deterministicUnit(cardId, 3);
+  const uy = deterministicUnit(cardId, 7);
+  return {
+    dx: Math.round(-6 + ux * 26),
+    dy: Math.round(-2 + uy * 24),
+  };
+}
+
+function buildLooseOffsetsForMembers(
+  members: StackMemberLayout[]
+): Map<string, { dx: number; dy: number }> {
+  const ordered = [...members].sort((a, b) => a.zIndex - b.zIndex);
+  const total = ordered.length;
+  const out = new Map<string, { dx: number; dy: number }>();
+
+  ordered.forEach((m, idx) => {
+    const depthFromTop = total - 1 - idx;
+    if (depthFromTop === 0) {
+      out.set(m.cardId, { dx: 6, dy: 4 });
+    } else if (depthFromTop <= LOOSE_RING_SLOTS.length) {
+      const slot = LOOSE_RING_SLOTS[depthFromTop - 1];
+      const jx = Math.round((deterministicUnit(m.cardId, 11) * 2 - 1) * 4);
+      const jy = Math.round((deterministicUnit(m.cardId, 13) * 2 - 1) * 4);
+      out.set(m.cardId, { dx: slot.dx + jx, dy: slot.dy + jy });
+    } else {
+      out.set(m.cardId, computeLooseCoreOffset(m.cardId));
+    }
+  });
+  return out;
+}
+
+function hasCustomLooseOffsets(members: StackMemberLayout[]): boolean {
+  if (members.length <= 1) return false;
+  const ordered = [...members].sort((a, b) => a.zIndex - b.zIndex);
+  const allZero = ordered.every((m) => m.dx === 0 && m.dy === 0);
+  if (allZero) return false;
+  const step = computeFannedStep(ordered.length);
+  const isFannedLinear = ordered.every(
+    (m, i) =>
+      (m.dx === i * 20 && m.dy === i * 20) ||
+      (m.dx === i * step && m.dy === i * step) ||
+      (m.dx === clamp(i * 18, 0, 72) && m.dy === clamp(i * 18, 0, 72))
+  );
+  return !isFannedLinear;
+}
+
+function computeFannedStep(count: number): number {
+  if (count <= 9) return 20;
+  return Math.max(10, Math.min(20, Math.round(160 / Math.max(1, count - 1))));
+}
+
+function applyFannedOffsets(members: StackMemberLayout[]): StackMemberLayout[] {
+  const ordered = [...members].sort((a, b) => a.zIndex - b.zIndex);
+  const step = computeFannedStep(ordered.length);
+  const fanMap = new Map<string, { dx: number; dy: number; zIndex: number }>();
+  ordered.forEach((m, idx) => {
+    fanMap.set(m.cardId, { dx: idx * step, dy: idx * step, zIndex: idx + 1 });
+  });
+  return members.map((m) => {
+    const t = fanMap.get(m.cardId)!;
+    return { ...m, dx: t.dx, dy: t.dy, zIndex: t.zIndex };
+  });
+}
+
+export function setStackViewMode(
+  meta: DeskMetadata,
+  stackId: string,
+  mode: StackViewMode
+): DeskMetadata {
   return {
     ...meta,
     stacks: meta.stacks.map((s) => {
       if (s.id !== stackId) return s;
-      const ordered = [...s.members].sort((a, b) => a.zIndex - b.zIndex);
-      const tidyMap = new Map<string, { dx: number; dy: number; zIndex: number }>();
-      ordered.forEach((m, idx) => {
-        tidyMap.set(m.cardId, { dx: idx * 20, dy: idx * 20, zIndex: idx + 1 });
-      });
+      if (mode === "stacked") {
+        return { ...s, viewMode: "stacked" };
+      }
+      if (mode === "fanned") {
+        return {
+          ...s,
+          viewMode: "fanned",
+          members: applyFannedOffsets(s.members),
+        };
+      }
+      // "loose"
+      if (getStackViewMode(s) === "loose" && hasCustomLooseOffsets(s.members)) {
+        return s;
+      }
+      if (hasCustomLooseOffsets(s.members)) {
+        return { ...s, viewMode: "loose" };
+      }
+      const looseMap = buildLooseOffsetsForMembers(s.members);
       return {
         ...s,
+        viewMode: "loose",
         members: s.members.map((m) => {
-          const t = tidyMap.get(m.cardId)!;
-          return { ...m, dx: t.dx, dy: t.dy, zIndex: t.zIndex };
+          const pos = looseMap.get(m.cardId);
+          return pos ? { ...m, dx: pos.dx, dy: pos.dy } : m;
         }),
       };
     }),
   };
+}
+
+/** Switches a Stack from Stacked into Loose mode while placing the nudged card at (dx, dy). */
+export function nudgeStackMemberToLoose(
+  meta: DeskMetadata,
+  stackId: string,
+  cardId: string,
+  dx: number,
+  dy: number
+): DeskMetadata {
+  return {
+    ...meta,
+    stacks: meta.stacks.map((s) => {
+      if (s.id !== stackId) return s;
+      const baseMembers =
+        getStackViewMode(s) === "stacked" && !hasCustomLooseOffsets(s.members)
+          ? (() => {
+              const looseMap = buildLooseOffsetsForMembers(s.members);
+              return s.members.map((m) => {
+                const pos = looseMap.get(m.cardId);
+                return pos ? { ...m, dx: pos.dx, dy: pos.dy } : m;
+              });
+            })()
+          : s.members;
+      return {
+        ...s,
+        viewMode: "loose",
+        members: baseMembers.map((m) =>
+          m.cardId === cardId ? { ...m, dx: Math.round(dx), dy: Math.round(dy) } : m
+        ),
+      };
+    }),
+  };
+}
+
+/**
+ * Pops a buried card out to a visible peeking edge in Loose mode, or tucks it back in
+ * if it is already sticking out. Solves finding/offsetting specific sheets in 20-card stacks.
+ */
+export function toggleStickOutStackMember(
+  meta: DeskMetadata,
+  stackId: string,
+  cardId: string,
+  dims: CardDimensions
+): { metadata: DeskMetadata; stuckOut: boolean } {
+  const stack = meta.stacks.find((s) => s.id === stackId);
+  if (!stack) return { metadata: meta, stuckOut: false };
+  const target = stack.members.find((m) => m.cardId === cardId);
+  if (!target) return { metadata: meta, stuckOut: false };
+
+  const currentlyLoose = getStackViewMode(stack) === "loose";
+  if (currentlyLoose && isMemberStuckOut(target)) {
+    const tucked = computeLooseCoreOffset(cardId);
+    return {
+      stuckOut: false,
+      metadata: {
+        ...meta,
+        stacks: meta.stacks.map((s) =>
+          s.id === stackId
+            ? {
+                ...s,
+                members: s.members.map((m) =>
+                  m.cardId === cardId ? { ...m, dx: tucked.dx, dy: tucked.dy } : m
+                ),
+              }
+            : s
+        ),
+      },
+    };
+  }
+
+  // Ensure the stack is in loose mode with organic base positions for other members
+  let baseMeta = currentlyLoose ? meta : setStackViewMode(meta, stackId, "loose");
+  const liveStack = baseMeta.stacks.find((s) => s.id === stackId)!;
+
+  const peekSlots = [
+    { dx: Math.round(dims.width * 0.62), dy: 4 },
+    { dx: Math.round(dims.width * 0.52), dy: Math.round(dims.height * 0.44) },
+    { dx: 8, dy: Math.round(dims.height * 0.54) },
+    { dx: -Math.round(dims.width * 0.58), dy: 8 },
+    { dx: Math.round(dims.width * 0.56), dy: -Math.round(dims.height * 0.24) },
+    { dx: -Math.round(dims.width * 0.46), dy: Math.round(dims.height * 0.44) },
+  ];
+
+  const otherStuck = liveStack.members.filter(
+    (m) => m.cardId !== cardId && isMemberStuckOut(m)
+  );
+
+  let chosen = peekSlots[0];
+  if (otherStuck.length > 0) {
+    let bestMinDist = -1;
+    for (const slot of peekSlots) {
+      let minDist = Number.POSITIVE_INFINITY;
+      for (const other of otherStuck) {
+        const d = Math.hypot(slot.dx - other.dx, slot.dy - other.dy);
+        if (d < minDist) minDist = d;
+      }
+      if (minDist > bestMinDist) {
+        bestMinDist = minDist;
+        chosen = slot;
+      }
+    }
+  }
+
+  baseMeta = {
+    ...baseMeta,
+    stacks: baseMeta.stacks.map((s) =>
+      s.id === stackId
+        ? {
+            ...s,
+            viewMode: "loose",
+            members: s.members.map((m) =>
+              m.cardId === cardId ? { ...m, dx: chosen.dx, dy: chosen.dy } : m
+            ),
+          }
+        : s
+    ),
+  };
+
+  return { metadata: baseMeta, stuckOut: true };
+}
+
+/** Promotes a specific member to be the cover (top) card of a Stack. */
+export function setStackTopCard(
+  meta: DeskMetadata,
+  stackId: string,
+  cardId: string
+): DeskMetadata {
+  const reordered = reorderStackMemberZ(meta, stackId, cardId, "front");
+  return {
+    ...reordered,
+    stacks: reordered.stacks.map((s) => {
+      if (s.id !== stackId) return s;
+      const mode = getStackViewMode(s);
+      if (mode === "fanned") {
+        return { ...s, members: applyFannedOffsets(s.members) };
+      }
+      if (mode === "loose") {
+        return {
+          ...s,
+          members: s.members.map((m) =>
+            m.cardId === cardId && Math.hypot(m.dx, m.dy) > 56
+              ? { ...m, dx: 6, dy: 4 }
+              : m
+          ),
+        };
+      }
+      return s;
+    }),
+  };
+}
+
+/** Cycles (riffles) which card sits at the top of a Stack, forward or backward. */
+export function cycleStackTopCard(
+  meta: DeskMetadata,
+  stackId: string,
+  direction: "next" | "prev"
+): DeskMetadata {
+  return {
+    ...meta,
+    stacks: meta.stacks.map((s) => {
+      if (s.id !== stackId || s.members.length <= 1) return s;
+      const ordered = [...s.members].sort((a, b) => a.zIndex - b.zIndex);
+      const rotated =
+        direction === "next"
+          ? [ordered[ordered.length - 1], ...ordered.slice(0, -1)]
+          : [...ordered.slice(1), ordered[0]];
+      const zMap = new Map<string, number>();
+      rotated.forEach((m, i) => zMap.set(m.cardId, i + 1));
+      const updated = s.members.map((m) => ({
+        ...m,
+        zIndex: zMap.get(m.cardId) ?? m.zIndex,
+      }));
+      return {
+        ...s,
+        members: getStackViewMode(s) === "fanned" ? applyFannedOffsets(updated) : updated,
+      };
+    }),
+  };
+}
+
+export function tidyStack(meta: DeskMetadata, stackId: string): DeskMetadata {
+  return setStackViewMode(meta, stackId, "fanned");
 }
 
 export function renameStack(
@@ -999,13 +1408,9 @@ export function moveStackMembersBatchInTab(
   };
 }
 
-/** Visual reading-order Shift+Click range selection inside an open Stack Tab. */
-export function getTabReadingOrderRange(
-  stack: StackData,
-  anchorId: string,
-  targetId: string
-): string[] {
-  const ordered = [...stack.members]
+/** Ordered card IDs inside a Stack Tab in visual reading order (top-to-bottom, left-to-right). */
+export function getTabReadingOrderIds(stack: StackData): string[] {
+  return [...stack.members]
     .sort((a, b) => {
       const rowA = Math.round(a.tabY / 60);
       const rowB = Math.round(b.tabY / 60);
@@ -1013,12 +1418,109 @@ export function getTabReadingOrderRange(
       return a.tabX - b.tabX;
     })
     .map((m) => m.cardId);
+}
+
+/** Visual reading-order Shift+Click range selection inside an open Stack Tab. */
+export function getTabReadingOrderRange(
+  stack: StackData,
+  anchorId: string,
+  targetId: string
+): string[] {
+  const ordered = getTabReadingOrderIds(stack);
 
   const a = ordered.indexOf(anchorId);
   const b = ordered.indexOf(targetId);
   if (a === -1 || b === -1) return [targetId];
   const [start, end] = a <= b ? [a, b] : [b, a];
   return ordered.slice(start, end + 1);
+}
+
+/**
+ * Spatial cursor-key navigation across positioned cards (used in Stack Tabs and loose Desk).
+ * Moves to the closest card in the pressed arrow direction, with reading-order row wrap for
+ * Left/Right so arrowing through a grid feels natural like File Explorer.
+ */
+export function findSpatialNeighborCard(
+  cards: PositionedCard[],
+  currentId: string | null,
+  direction: CursorDirection
+): string | null {
+  if (cards.length === 0) return null;
+
+  const readingOrder = [...cards].sort((a, b) => {
+    const rowA = Math.round(a.cy / 64);
+    const rowB = Math.round(b.cy / 64);
+    if (rowA !== rowB) return rowA - rowB;
+    return a.cx - b.cx;
+  });
+
+  if (!currentId) {
+    return direction === "left" || direction === "up"
+      ? readingOrder[readingOrder.length - 1].id
+      : readingOrder[0].id;
+  }
+
+  const cur = cards.find((c) => c.id === currentId);
+  if (!cur) return readingOrder[0].id;
+
+  const isHorizontal = direction === "left" || direction === "right";
+  const sameRowBand = 72;
+
+  let bestId: string | null = null;
+  let bestScore = Number.POSITIVE_INFINITY;
+
+  for (const other of cards) {
+    if (other.id === cur.id) continue;
+    const dx = other.cx - cur.cx;
+    const dy = other.cy - cur.cy;
+
+    if (direction === "right") {
+      if (dx <= 8 || Math.abs(dy) > sameRowBand) continue;
+      const score = dx + Math.abs(dy) * 2.5;
+      if (score < bestScore) {
+        bestScore = score;
+        bestId = other.id;
+      }
+    } else if (direction === "left") {
+      if (dx >= -8 || Math.abs(dy) > sameRowBand) continue;
+      const score = -dx + Math.abs(dy) * 2.5;
+      if (score < bestScore) {
+        bestScore = score;
+        bestId = other.id;
+      }
+    } else if (direction === "down") {
+      if (dy <= 8) continue;
+      const score = dy + Math.abs(dx) * 2.2;
+      if (score < bestScore) {
+        bestScore = score;
+        bestId = other.id;
+      }
+    } else {
+      if (dy >= -8) continue;
+      const score = -dy + Math.abs(dx) * 2.2;
+      if (score < bestScore) {
+        bestScore = score;
+        bestId = other.id;
+      }
+    }
+  }
+
+  if (bestId) return bestId;
+
+  // For Left/Right at row boundaries, advance/retreat smoothly in reading order
+  if (isHorizontal) {
+    const idx = readingOrder.findIndex((c) => c.id === cur.id);
+    if (idx !== -1) {
+      if (direction === "right" && idx + 1 < readingOrder.length) {
+        return readingOrder[idx + 1].id;
+      }
+      if (direction === "left" && idx - 1 >= 0) {
+        return readingOrder[idx - 1].id;
+      }
+    }
+  }
+
+  return cur.id;
 }
 
 /** Neatly arranges all cards inside a Stack Tab into a clean grid below the sub-bar. */
@@ -1456,6 +1958,7 @@ export function createStackFromDrawerCard(
     id: stackId,
     label: label.trim() || "New Stack",
     color,
+    viewMode: "stacked",
     x: slot.x,
     y: slot.y,
     zIndex: getMaxDeskZ(meta) + 1,
@@ -1622,6 +2125,7 @@ export function applyAiStackPlan(
           id: `stack-ai-${Date.now().toString(36)}-${groupIdx}`,
           label,
           color,
+          viewMode: "stacked",
           x: slot.x,
           y: slot.y,
           zIndex: getMaxDeskZ(next) + 1,

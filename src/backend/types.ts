@@ -72,10 +72,14 @@ export interface StackMemberLayout {
   tabY: number;
 }
 
+export type StackViewMode = "stacked" | "loose" | "fanned";
+
 export interface StackData {
   id: string;
   label: string;
   color: string;
+  /** Visual arrangement of cards on the Desk: compact paper pile, organic loose pile, or diagonal fan. */
+  viewMode?: StackViewMode;
   /** Normalized 0..1 Desk anchor position. */
   x: number;
   y: number;

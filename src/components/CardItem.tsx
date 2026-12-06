@@ -14,8 +14,11 @@ export interface CardItemProps {
   x: number;
   y: number;
   zIndex: number;
+  rotation?: number;
   concealed: boolean;
   selected: boolean;
+  isStackCover?: boolean;
+  isStackUnder?: boolean;
   dragging?: boolean;
   isCut?: boolean;
   mergeReady?: boolean;
@@ -63,8 +66,11 @@ export function CardItem({
   x,
   y,
   zIndex,
+  rotation = 0,
   concealed,
   selected,
+  isStackCover = false,
+  isStackUnder = false,
   dragging = false,
   isCut = false,
   mergeReady = false,
@@ -137,6 +143,8 @@ export function CardItem({
     entry.kind === "note" ? "is-note" : "",
     entry.kind === "shortcut" ? "is-shortcut" : "",
     selected ? "is-selected" : "",
+    isStackCover ? "is-stack-cover" : "",
+    isStackUnder ? "is-stack-under" : "",
     dragging ? "is-dragging" : "",
     isCut ? "is-cut" : "",
     mergeReady ? "is-merge-ready" : "",
@@ -179,7 +187,10 @@ export function CardItem({
       style={{
         width: cardWidth,
         height: cardHeight,
-        transform: `translate3d(${x}px, ${y}px, 0)`,
+        transform:
+          rotation && !dragging
+            ? `translate3d(${x}px, ${y}px, 0) rotate(${rotation}deg)`
+            : `translate3d(${x}px, ${y}px, 0)`,
         zIndex: dragging ? 500 : zIndex,
       }}
       onPointerDown={(e) => {
@@ -194,6 +205,11 @@ export function CardItem({
     >
       {mergeReady && <div className="card-action-pill">Release to stack</div>}
       {detachReady && <div className="card-action-pill">Release to detach</div>}
+      {isStackCover && (
+        <span className="card-cover-badge" title="Top card of this stack">
+          Top
+        </span>
+      )}
 
       {entry.isCloudOnly && (
         <span

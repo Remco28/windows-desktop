@@ -26,12 +26,12 @@ Use these exact terms consistently in UI labels, tooltips, menus, code, and docs
 | :--- | :--- |
 | **Desk** | The home workspace canvas representing `Desktop`. |
 | **Card** | A single file, subfolder, shortcut, or note placed on the Desk or inside a Stack. |
-| **Stack** | A user-created virtual group of offset Cards with a label and optional colored tab edge. |
+| **Stack** | A user-created virtual group of Cards with a label, optional colored tab edge, and 3 switchable view modes (`Stacked`, `Loose`, `Fanned`). |
 | **Note** | A lightweight sticky-note / scratchpad Card saved as a real `.md` / `.txt` file on disk. |
 | **Tab** | A dedicated workspace view opened for a Stack (alongside the pinned `Desk` home tab). |
 | **Peek** | The frameless `Space`-triggered preview overlay for any selected Card. |
 | **Snooze** | Temporarily hiding a Stack (or Card) until a chosen duration or date, when it wakes toward the center of the Desk. |
-| **Tidy** | Automatically fanning a Stack's Cards into clean, even offsets. |
+| **Stack Views** | Per-Stack Desk layouts: **Stacked** (default compact paper pile), **Loose** (organic askew pile with peeking/stuck-out cards), and **Fanned** (classic diagonal cascade). |
 
 ---
 
@@ -60,8 +60,9 @@ Use these exact terms consistently in UI labels, tooltips, menus, code, and docs
   - Drag a **lasso selection box** across multiple Cards → press `G` (or choose **Group into Stack**).
 - **Option A — Move Stack vs. Nudge Individual Card:**
   - Dragging an **unselected Stack** (or dragging a Stack's **label bar** at any time) moves the **entire Stack** together.
-  - Clicking a Stack once **focuses** it → dragging any peeking Card inside nudges its personal offset (preserving the exact text/corner you want visible). Dragging a Card past the Stack's pull-out threshold removes it from the Stack.
-  - Every Stack has a **Tidy** action to neatly re-fan its offsets on demand.
+  - Clicking a Stack once **focuses** it → switch between **Stacked** (default compact paper pile), **Loose** (organic askew pile where you can drag peeking cards or pop buried cards out via the card-list popover), and **Fanned** (classic diagonal cascade). Dragging a Card past the Stack's pull-out threshold removes it from the Stack; nudging a card inside a `Stacked` pile naturally switches it to `Loose` mode.
+  - Clicking a Stack's count pill opens a compact, filterable card-list popover with 1-click **Set as Top**, **Stick Out / Tuck In**, and **Peek**; focused Stacks also offer prev/next riffle buttons (`Alt+↑`/`↓` or arrow keys) to leaf through the pile right on the Desk.
+  - Inside a **Stack Tab**, full cursor navigation (`↑`/`↓`/`←`/`→`, `Shift+Arrow`, `Home`/`End`, `Enter` to open, `Space` to Peek) works alongside **Set as Top of Stack** (right-click menu, subbar button, or `Ctrl+]`) and a subtle `"Top"` badge on the active cover card.
 - **Z-Order (Bringing Forward & Back):**
   - On the Desk, clicking or dragging any loose Card or Stack brings it to the front.
   - Inside a focused Stack, clicking/nudging a peeking Card **preserves its current layer** so bottom papers don't accidentally bury top Notes.

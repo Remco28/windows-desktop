@@ -37,8 +37,11 @@ Built with **Tauri v2 (Rust)** + **React + TypeScript + Vite**.
 | Rename selected Card or focused Stack | `F2` |
 | Drop onto Filing Cabinet: Move flat / Copy / Stack as Subfolder | Drop / `Ctrl`+Drop / `Shift`+Drop |
 | Group selected Cards into Stack | `G` |
+| Move selection in Stack Tab (or loose Desk) / Extend | `↑` `↓` `←` `→` / `Shift+Arrow` / `Home` / `End` |
+| Open selected Card | `Enter` |
+| Cycle (riffle) top Card of focused Stack | `Alt+↑` / `Alt+↓` (or `↑`/`↓`/`←`/`→`, `PageUp`/`PageDown`) |
+| Set selected Card as Top of Stack / Send to Back | `Ctrl+]` / `Ctrl+[` |
 | Bring Forward / Send Backward (inside Stack or on Desk) | `]` / `[` |
-| Bring to Front / Send to Back | `Ctrl+]` / `Ctrl+[` |
 | Undo / Redo | `Ctrl+Z` / `Ctrl+Y` (`Ctrl+Shift+Z`) |
 | Close active Stack Tab | `Ctrl+W` |
 | Global Summon / Minimize (Windows) | `Alt+Space` *(customizable in Settings)* |

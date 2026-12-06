@@ -16,15 +16,23 @@ import {
   arrangeStackTabGrid,
   buildCalmInitialMetadata,
   createHistory,
+  cycleStackTopCard,
   detachStackMember,
   detachStackMembers,
   detectAndRecoverClutteredPileup,
   ensureNormalizedMetadata,
   findOpenDeskSlot,
+  findSpatialNeighborCard,
   getReadingOrderRange,
+  getStackFootprint,
+  getStackMemberRenderLayout,
+  getStackTopCardId,
+  getStackViewMode,
+  getTabReadingOrderIds,
   getTabReadingOrderRange,
   getZPositionBounds,
   groupLooseCardsIntoStack,
+  isMemberStuckOut,
   mergeStacks,
   moveLooseCardsBatch,
   moveStackMemberInTab,
@@ -32,6 +40,7 @@ import {
   normToCardPx,
   normToStackPx,
   nudgeStackMember,
+  nudgeStackMemberToLoose,
   packEntriesIntoNormalizedLayout,
   placeDrawerCardOnDesk,
   pushMetadata,
@@ -42,9 +51,12 @@ import {
   renameCardIdInMetadata,
   reorderDeskObjectZ,
   reorderStackMemberZ,
+  setStackTopCard,
+  setStackViewMode,
   snoozeStack,
   sweepStaleLooseToDrawer,
   tidyStack,
+  toggleStickOutStackMember,
   undoHistory,
   ungroupStack,
   wakeExpiredStacks,
@@ -405,5 +417,136 @@ describe("deskStore normalized layout, ultrawide, and multi-select operations", 
     expect(detached.metadata.cards["m1"]).toBeDefined();
     expect(detached.metadata.cards["m2"]).toBeDefined();
     expect(detached.metadata.cards["m3"]).toBeDefined();
+  });
+
+  it("renders compact Stacked paper piles for 20-card stacks and switches cleanly between Stacked, Loose, and Fanned views", () => {
+    const bigMembers = Array.from({ length: 20 }, (_, i) => ({
+      cardId: `doc-${i + 1}`,
+      dx: 0,
+      dy: 0,
+      zIndex: i + 1,
+      tabX: 32 + (i % 5) * 136,
+      tabY: 72 + Math.floor(i / 5) * 150,
+    }));
+    const meta: DeskMetadata = {
+      ...sampleMeta(),
+      stacks: [
+        {
+          id: "big-stack",
+          label: "20 Docs",
+          color: "#3B6FD8",
+          viewMode: "stacked",
+          x: 0.2,
+          y: 0.2,
+          zIndex: 10,
+          hidePreviews: false,
+          snoozedUntilMs: null,
+          subfolderBackedPath: null,
+          members: bigMembers,
+        },
+      ],
+    };
+
+    const bigStack = meta.stacks[0];
+    expect(getStackViewMode(bigStack)).toBe("stacked");
+    expect(getStackTopCardId(bigStack)).toBe("doc-20");
+
+    // Stacked footprint stays compact regardless of 20 items, with top card at (0,0) and <= 6 visible sheets
+    const stackedFp = getStackFootprint(bigStack, DIMS);
+    expect(stackedFp.width).toBe(DIMS.width + 15);
+    expect(stackedFp.height).toBe(DIMS.height + 15);
+    const stackedPoses = getStackMemberRenderLayout(bigStack);
+    expect(stackedPoses.get("doc-20")).toMatchObject({ dx: 0, dy: 0, rotation: 0, visible: true });
+    const visibleCount = Array.from(stackedPoses.values()).filter((p) => p.visible).length;
+    expect(visibleCount).toBe(6);
+
+    // Switching to Loose generates organic scatter with non-zero offsets and subtle angles
+    const looseMeta = setStackViewMode(meta, "big-stack", "loose");
+    const looseStack = looseMeta.stacks[0];
+    expect(getStackViewMode(looseStack)).toBe("loose");
+    const loosePoses = getStackMemberRenderLayout(looseStack);
+    expect(Array.from(loosePoses.values()).every((p) => p.visible)).toBe(true);
+    expect(looseStack.members.some((m) => m.dx !== 0 || m.dy !== 0)).toBe(true);
+
+    // Custom manual offsets survive Stacked -> Loose round-trip
+    const nudged = nudgeStackMember(looseMeta, "big-stack", "doc-5", 74, 18);
+    const backToStacked = setStackViewMode(nudged, "big-stack", "stacked");
+    const backToLoose = setStackViewMode(backToStacked, "big-stack", "loose");
+    expect(
+      backToLoose.stacks[0].members.find((m) => m.cardId === "doc-5")
+    ).toMatchObject({ dx: 74, dy: 18 });
+
+    // Fanned mode caps step for 20-card stacks so it does not explode off-screen
+    const fannedMeta = setStackViewMode(backToLoose, "big-stack", "fanned");
+    expect(getStackViewMode(fannedMeta.stacks[0])).toBe("fanned");
+    const fannedFp = getStackFootprint(fannedMeta.stacks[0], DIMS);
+    expect(fannedFp.width).toBeLessThanOrEqual(DIMS.width + 200);
+  });
+
+  it("supports Cover Card selection, forward/backward riffle cycling, and Stick Out / Tuck In on buried cards", () => {
+    const meta = sampleMeta();
+    const stacked = setStackViewMode(meta, "st-1", "stacked");
+
+    // Promote buried m1 to top
+    const promoted = setStackTopCard(stacked, "st-1", "m1");
+    expect(getStackTopCardId(promoted.stacks[0])).toBe("m1");
+
+    // Riffle next cycles through every card cleanly and prev reverses it
+    const next1 = cycleStackTopCard(promoted, "st-1", "next");
+    expect(getStackTopCardId(next1.stacks[0])).toBe("m3");
+    const backToM1 = cycleStackTopCard(next1, "st-1", "prev");
+    expect(getStackTopCardId(backToM1.stacks[0])).toBe("m1");
+
+    // Stick Out pops buried m2 to a visible peeking edge in Loose mode without changing its zIndex
+    const origZ = backToM1.stacks[0].members.find((m) => m.cardId === "m2")!.zIndex;
+    const stuck = toggleStickOutStackMember(backToM1, "st-1", "m2", DIMS);
+    expect(stuck.stuckOut).toBe(true);
+    expect(getStackViewMode(stuck.metadata.stacks[0])).toBe("loose");
+    const stuckM2 = stuck.metadata.stacks[0].members.find((m) => m.cardId === "m2")!;
+    expect(isMemberStuckOut(stuckM2)).toBe(true);
+    expect(stuckM2.zIndex).toBe(origZ);
+
+    // Sticking out a second non-stuck-out card (m1) chooses a distinct peeking slot
+    const stuck2 = toggleStickOutStackMember(stuck.metadata, "st-1", "m1", DIMS);
+    expect(stuck2.stuckOut).toBe(true);
+    const stuckM1 = stuck2.metadata.stacks[0].members.find((m) => m.cardId === "m1")!;
+    expect(isMemberStuckOut(stuckM1)).toBe(true);
+    expect(Math.hypot(stuckM1.dx - stuckM2.dx, stuckM1.dy - stuckM2.dy)).toBeGreaterThan(24);
+
+    // Toggling Stick Out again tucks the card back into the pile
+    const tucked = toggleStickOutStackMember(stuck2.metadata, "st-1", "m2", DIMS);
+    expect(tucked.stuckOut).toBe(false);
+    const tuckedM2 = tucked.metadata.stacks[0].members.find((m) => m.cardId === "m2")!;
+    expect(isMemberStuckOut(tuckedM2)).toBe(false);
+
+    // Nudging a card directly out of a Stacked pile transitions to Loose without shifting stack anchor
+    const anchorBefore = normToStackPx(stacked.stacks[0], VP_1080, DIMS);
+    const nudgedLoose = nudgeStackMemberToLoose(stacked, "st-1", "m3", 42, 18);
+    expect(getStackViewMode(nudgedLoose.stacks[0])).toBe("loose");
+    expect(normToStackPx(nudgedLoose.stacks[0], VP_1080, DIMS)).toEqual(anchorBefore);
+  });
+
+  it("navigates Stack Tab cards spatially with cursor keys including row wrap and reading order", () => {
+    // 2x3 grid of cards in a Stack Tab
+    const cards = [
+      { id: "c1", cx: 80, cy: 120 },
+      { id: "c2", cx: 216, cy: 120 },
+      { id: "c3", cx: 352, cy: 120 },
+      { id: "c4", cx: 80, cy: 270 },
+      { id: "c5", cx: 216, cy: 270 },
+      { id: "c6", cx: 352, cy: 270 },
+    ];
+
+    expect(findSpatialNeighborCard(cards, null, "right")).toBe("c1");
+    expect(findSpatialNeighborCard(cards, null, "left")).toBe("c6");
+    expect(findSpatialNeighborCard(cards, "c1", "right")).toBe("c2");
+    expect(findSpatialNeighborCard(cards, "c3", "right")).toBe("c4"); // wraps to next row
+    expect(findSpatialNeighborCard(cards, "c4", "left")).toBe("c3"); // wraps to previous row
+    expect(findSpatialNeighborCard(cards, "c2", "down")).toBe("c5");
+    expect(findSpatialNeighborCard(cards, "c5", "up")).toBe("c2");
+    expect(findSpatialNeighborCard(cards, "c2", "up")).toBe("c2"); // stays at top edge
+
+    const meta = sampleMeta();
+    expect(getTabReadingOrderIds(meta.stacks[0])).toEqual(["m1", "m2", "m3"]);
   });
 });
