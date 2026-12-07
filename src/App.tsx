@@ -722,6 +722,50 @@ export function App() {
     [commitMetadata]
   );
 
+  const handleTrashSelectedCards = useCallback(async () => {
+    const byId = new Map(entriesRef.current.map((item) => [item.id, item]));
+    let targets: FileEntry[] = [];
+
+    if (selectedMulti.size > 0) {
+      targets = Array.from(selectedMulti)
+        .map((id) => byId.get(id))
+        .filter((item): item is FileEntry => Boolean(item));
+    } else if (selectedCardId) {
+      const single = byId.get(selectedCardId);
+      if (single) targets = [single];
+    }
+    if (targets.length === 0) return;
+
+    const trashedIds: string[] = [];
+    for (const item of targets) {
+      try {
+        await backend.trashEntry(item);
+        trashedIds.push(item.id);
+      } catch {
+        // Continue trashing remaining items
+      }
+    }
+    if (trashedIds.length === 0) return;
+
+    const trashedSet = new Set(trashedIds);
+    setEntries((prev) => prev.filter((e) => !trashedSet.has(e.id)));
+    commitMetadata((m) =>
+      removeCardsFromDesk(m, trashedIds, viewportRef.current, dimsRef.current)
+    );
+    if (selectedCardId && trashedSet.has(selectedCardId)) setSelectedCardId(null);
+    setSelectedMulti((prev) => {
+      const next = new Set(prev);
+      for (const id of trashedIds) next.delete(id);
+      return next;
+    });
+    if (peekCardId && trashedSet.has(peekCardId)) setPeekCardId(null);
+    notify(
+      trashedIds.length === 1
+        ? `Moved "${targets[0].fileName}" to Recycle Bin`
+        : `Moved ${trashedIds.length} items to Recycle Bin`
+    );
+  }, [backend, commitMetadata, notify, peekCardId, selectedCardId, selectedMulti]);
+
   // Global keyboard shortcuts
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -881,6 +925,11 @@ export function App() {
         }
 
         if (e.key === "Enter" && !mod && !e.altKey && !e.shiftKey && !contextMenu) {
+          if (activeTab === "desk" && focusedStackId) {
+            e.preventDefault();
+            openStackTab(focusedStackId);
+            return;
+          }
           const singleId =
             selectedCardId ?? (selectedMulti.size === 1 ? Array.from(selectedMulti)[0] : null);
           if (singleId) {
@@ -890,9 +939,41 @@ export function App() {
               void handleOpenEntry(ent);
               return;
             }
-          } else if (activeTab === "desk" && focusedStackId) {
+          }
+        }
+
+        if (e.key === "Delete" && !mod && !e.altKey && !contextMenu) {
+          if (selectedCardId || selectedMulti.size > 0) {
             e.preventDefault();
-            openStackTab(focusedStackId);
+            void handleTrashSelectedCards();
+            return;
+          }
+        }
+
+        if (!mod && !e.altKey && !e.shiftKey && !contextMenu) {
+          const lower = e.key.toLowerCase();
+          if (lower === "d") {
+            e.preventDefault();
+            setSettingsOpen(false);
+            setSnoozedOpen(false);
+            setCabinetsOpen(false);
+            setDrawerOpen((o) => !o);
+            return;
+          }
+          if (lower === "s") {
+            e.preventDefault();
+            setSettingsOpen(false);
+            setDrawerOpen(false);
+            setCabinetsOpen(false);
+            setSnoozedOpen((o) => !o);
+            return;
+          }
+          if (lower === "c") {
+            e.preventDefault();
+            setSettingsOpen(false);
+            setDrawerOpen(false);
+            setSnoozedOpen(false);
+            setCabinetsOpen((o) => !o);
             return;
           }
         }
@@ -1053,6 +1134,7 @@ export function App() {
     handleGroupSelected,
     handleOpenEntry,
     handlePasteFiles,
+    handleTrashSelectedCards,
     handleRedo,
     handleReorderCurrentSelection,
     handleUndo,
@@ -2848,6 +2930,7 @@ export function App() {
           kind: "item",
           id: "trash",
           label: `Move${countSuffix} to Recycle Bin`,
+          shortcut: "Del",
           danger: true,
           onSelect: () => void handleTrashCards(targetEntries),
         },
@@ -3215,6 +3298,7 @@ export function App() {
           kind: "item",
           id: "trash",
           label: `Move${countSuffix} to Recycle Bin`,
+          shortcut: "Del",
           danger: true,
           onSelect: () => void handleTrashCards(targetEntries),
         },
@@ -3498,7 +3582,7 @@ export function App() {
             <button
               type="button"
               className={`ui-btn ui-btn-workspace${cabinetsOpen ? " ui-btn-active" : ""}`}
-              title="Pin folders as auto-reveal Filing Cabinets (OneDrive, Google Drive, WSL)"
+              title="Filing Cabinets (C) — pin folders for drag-and-drop filing"
               onPointerDown={(e) => e.stopPropagation()}
               onClick={() => {
                 setSettingsOpen(false);
@@ -3514,7 +3598,7 @@ export function App() {
             <button
               type="button"
               className={`ui-btn ui-btn-workspace${drawerOpen ? " ui-btn-active" : ""}`}
-              title="Open Unsorted Drawer, Rapid Triage & AI Organizer"
+              title="Unsorted Drawer, Rapid Triage & AI Organizer (D)"
               onPointerDown={(e) => e.stopPropagation()}
               onClick={() => {
                 setSettingsOpen(false);
@@ -3530,7 +3614,7 @@ export function App() {
             <button
               type="button"
               className={`ui-btn ui-btn-workspace${snoozedOpen ? " ui-btn-active" : ""}`}
-              title="View Snoozed Stacks"
+              title="Snoozed Stacks (S)"
               onPointerDown={(e) => e.stopPropagation()}
               onClick={() => {
                 setSettingsOpen(false);

@@ -413,6 +413,78 @@
   top: calc(100% + var(--space-2));
 }
 
+.stack-focus-menu-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.stack-mini-btn.stack-color-trigger,
+.stack-mini-btn.stack-more-trigger {
+  width: 24px;
+  padding: 0;
+  justify-content: center;
+}
+
+.stack-mini-btn.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.stack-focus-popover {
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  right: 0;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--card-shadow-lift);
+  z-index: 320;
+}
+
+.stack-color-popover {
+  padding: var(--space-2);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.stack-more-popover {
+  min-width: 164px;
+  padding: var(--space-1);
+  display: flex;
+  flex-direction: column;
+}
+
+.stack-overflow-item {
+  width: 100%;
+  height: var(--control-height);
+  padding: 0 var(--space-2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--text-body);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+  transition: background var(--duration-short) ease;
+}
+
+.stack-overflow-item:hover {
+  background: var(--surface-hover);
+}
+
+.stack-overflow-divider {
+  height: 1px;
+  margin: var(--space-1) 0;
+  background: var(--border);
+}
+
 .stack-view-seg {
   display: inline-flex;
   align-items: center;

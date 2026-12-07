@@ -16,7 +16,9 @@ import {
   EyeOff,
   Layers,
   Minimize2,
+  MoreHorizontal,
   MoveUpRight,
+  Pencil,
   Search,
   Unlink,
   X,
@@ -155,8 +157,17 @@ export function StackGroup({
 }: StackGroupProps) {
   const [labelDraft, setLabelDraft] = useState(stack.label);
   const [cardFilter, setCardFilter] = useState("");
+  const [colorMenuOpen, setColorMenuOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const filterInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!focused) {
+      setColorMenuOpen(false);
+      setMoreMenuOpen(false);
+    }
+  }, [focused]);
 
   useEffect(() => {
     setLabelDraft(stack.label);
@@ -201,7 +212,7 @@ export function StackGroup({
   }, [cardFilter, entryMap, stack.members]);
 
   // Keep focus bar and card-list popover inside viewport bounds (desktop-polish)
-  const alignFocusBarRight = pxX + 520 > viewportWidth;
+  const alignFocusBarRight = pxX + 320 > viewportWidth;
   const focusBarBelow = pxY < 76;
   const popoverFlipLeft = pxX + 292 > viewportWidth;
   const popoverFlipUp = pxY + 340 > viewportHeight;
@@ -257,7 +268,7 @@ export function StackGroup({
           <button
             type="button"
             className="stack-mini-btn is-primary"
-            title="Open stack in its own tab"
+            title="Open stack in its own tab (Enter)"
             onClick={onOpenTab}
           >
             <AppWindow size={14} strokeWidth={1.65} />
@@ -279,51 +290,120 @@ export function StackGroup({
             ))}
           </div>
           <span className="toolbar-sep" />
-          <div className="stack-color-dots" role="group" aria-label="Stack tab color">
-            {stackPalette.slice(0, 6).map((swatch) => (
-              <button
-                key={swatch}
-                type="button"
-                className={`color-dot${stack.color === swatch ? " is-active" : ""}`}
-                style={{ backgroundColor: swatch }}
-                title="Set stack tab color"
-                aria-label={`Set stack color ${swatch}`}
-                onClick={() => onSelectColor(swatch)}
+          <div className="stack-focus-menu-anchor">
+            <button
+              type="button"
+              className={`stack-mini-btn stack-color-trigger${colorMenuOpen ? " is-active" : ""}`}
+              title="Change stack color"
+              aria-label="Change stack color"
+              aria-expanded={colorMenuOpen}
+              onClick={() => {
+                setMoreMenuOpen(false);
+                setColorMenuOpen((o) => !o);
+              }}
+            >
+              <span
+                className="color-dot"
+                style={{ backgroundColor: stack.color }}
               />
-            ))}
-          </div>
-          <span className="toolbar-sep" />
-          <button
-            type="button"
-            className="stack-mini-btn"
-            title="Snooze this stack…"
-            onClick={onSnooze}
-          >
-            <AlarmClock size={14} strokeWidth={1.65} />
-            Snooze…
-          </button>
-          <button
-            type="button"
-            className="stack-mini-btn"
-            title={stack.hidePreviews ? "Show previews in stack" : "Hide previews in stack"}
-            onClick={onTogglePreviews}
-          >
-            {stack.hidePreviews ? (
-              <Eye size={14} strokeWidth={1.65} />
-            ) : (
-              <EyeOff size={14} strokeWidth={1.65} />
+            </button>
+            {colorMenuOpen && (
+              <div
+                className="stack-focus-popover stack-color-popover"
+                role="group"
+                aria-label="Stack tab color"
+              >
+                {stackPalette.slice(0, 6).map((swatch) => (
+                  <button
+                    key={swatch}
+                    type="button"
+                    className={`color-dot${stack.color === swatch ? " is-active" : ""}`}
+                    style={{ backgroundColor: swatch }}
+                    title="Set stack tab color"
+                    aria-label={`Set stack color ${swatch}`}
+                    onClick={() => {
+                      onSelectColor(swatch);
+                      setColorMenuOpen(false);
+                    }}
+                  />
+                ))}
+              </div>
             )}
-            {stack.hidePreviews ? "Show" : "Hide"}
-          </button>
-          <button
-            type="button"
-            className="stack-mini-btn"
-            title="Dissolve stack into loose cards"
-            onClick={onUngroup}
-          >
-            <Unlink size={14} strokeWidth={1.65} />
-            Ungroup
-          </button>
+          </div>
+          <div className="stack-focus-menu-anchor">
+            <button
+              type="button"
+              className={`stack-mini-btn stack-more-trigger${moreMenuOpen ? " is-active" : ""}`}
+              title="More stack actions"
+              aria-label="More stack actions"
+              aria-expanded={moreMenuOpen}
+              onClick={() => {
+                setColorMenuOpen(false);
+                setMoreMenuOpen((o) => !o);
+              }}
+            >
+              <MoreHorizontal size={15} strokeWidth={1.7} />
+            </button>
+            {moreMenuOpen && (
+              <div className="stack-focus-popover stack-more-popover" role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="stack-overflow-item"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onSnooze();
+                  }}
+                >
+                  <AlarmClock size={14} strokeWidth={1.65} />
+                  <span>Snooze…</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="stack-overflow-item"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onTogglePreviews();
+                  }}
+                >
+                  {stack.hidePreviews ? (
+                    <Eye size={14} strokeWidth={1.65} />
+                  ) : (
+                    <EyeOff size={14} strokeWidth={1.65} />
+                  )}
+                  <span>
+                    {stack.hidePreviews ? "Show Previews" : "Hide Previews"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="stack-overflow-item"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onStartEditLabel();
+                  }}
+                >
+                  <Pencil size={14} strokeWidth={1.65} />
+                  <span>Rename Stack</span>
+                </button>
+                <div className="stack-overflow-divider" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="stack-overflow-item"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onUngroup();
+                  }}
+                >
+                  <Unlink size={14} strokeWidth={1.65} />
+                  <span>Ungroup Stack</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       )}
 

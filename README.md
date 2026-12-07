@@ -30,7 +30,10 @@ Built with **Tauri v2 (Rust)** + **React + TypeScript + Vite**.
 
 | Action | Shortcut |
 | :--- | :--- |
-| Peek selected Card | `Space` |
+| Peek selected Card / top Card of focused Stack | `Space` |
+| Open focused Stack in Tab / open selected File | `Enter` |
+| Move selected Card(s) to Recycle Bin | `Delete` |
+| Toggle Drawer / Snoozed / Cabinets | `D` / `S` / `C` |
 | Close Peek / Popover / Unfocus / Clear Selection | `Esc` |
 | Multi-select Cards | `Ctrl+Click` / `Shift+Click` / Lasso / `Ctrl+A` |
 | Copy / Cut / Paste Files (Windows Explorer clipboard) | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` |
