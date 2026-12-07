@@ -581,3 +581,104 @@ export function renderMarkdownPreviewHtml(markdown: string): string {
   closeList();
   return out.join("\n");
 }
+
+// ---------- Smart Hybrid HTML Card Analyzer ----------
+
+export interface HtmlCardPreviewInfo {
+  title: string;
+  snippet: string;
+  hasVisualBody: boolean;
+  miniSrcDoc: string | null;
+}
+
+const htmlCardCache = new Map<string, HtmlCardPreviewInfo>();
+
+const MINI_IFRAME_GUARD =
+  `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;">` +
+  `<style>html,body{overflow:hidden !important;pointer-events:none !important;}</style>`;
+
+/**
+ * Analyzes a local HTML document for card thumbnails:
+ * - Static/styled pages with real visible content get a hardened mini-page `srcDoc`
+ *   (scripts & external requests stripped).
+ * - JS-only SPA shells (e.g. `<div id="root"></div>`) set `hasVisualBody = false`
+ *   so cards fall back to a crisp Web Page Summary Card instead of a blank white square.
+ */
+export function analyzeHtmlForCardPreview(
+  cacheKey: string,
+  rawHtml: string,
+  fallbackFileName: string
+): HtmlCardPreviewInfo {
+  const cached = htmlCardCache.get(cacheKey);
+  if (cached) return cached;
+
+  const fallbackTitle = fallbackFileName.replace(/\.(html|htm)$/i, "");
+  // Strip <script>, <noscript>, <iframe>, <object>, <embed> blocks up front
+  const stripped = rawHtml
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
+    .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, "")
+    .replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe>/gi, "")
+    .replace(/<(object|embed)\b[^>]*>[\s\S]*?<\/\1>/gi, "");
+
+  let title = "";
+  let bodyText = "";
+  let hasVisualNodes = false;
+
+  if (typeof DOMParser !== "undefined") {
+    const doc = new DOMParser().parseFromString(stripped, "text/html");
+    title =
+      doc.querySelector("title")?.textContent?.trim() ||
+      doc.querySelector("h1, h2")?.textContent?.trim() ||
+      "";
+
+    const bodyClone = doc.body?.cloneNode(true) as HTMLElement | null;
+    if (bodyClone) {
+      for (const el of Array.from(bodyClone.querySelectorAll("style, script, noscript, template"))) {
+        el.remove();
+      }
+      hasVisualNodes = Boolean(bodyClone.querySelector("svg, img, table"));
+      bodyText = (bodyClone.textContent ?? "").replace(/\s+/g, " ").trim();
+    }
+  } else {
+    const titleMatch = stripped.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const h1Match = stripped.match(/<h[12][^>]*>([\s\S]*?)<\/h[12]>/i);
+    title = (titleMatch?.[1] ?? h1Match?.[1] ?? "").replace(/<[^>]+>/g, "").trim();
+
+    const bodyMatch = stripped.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+    const bodyInner = (bodyMatch?.[1] ?? stripped)
+      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "")
+      .replace(/<head\b[^>]*>[\s\S]*?<\/head>/gi, "");
+    hasVisualNodes = /<(svg|img|table)\b/i.test(bodyInner);
+    bodyText = bodyInner
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  const cleanTitle = title || fallbackTitle;
+  const snippet = bodyText.slice(0, 180);
+  const hasVisualBody = bodyText.length >= 12 || hasVisualNodes;
+
+  let miniSrcDoc: string | null = null;
+  if (hasVisualBody) {
+    if (/<head\b[^>]*>/i.test(stripped)) {
+      miniSrcDoc = stripped.replace(/<head\b[^>]*>/i, (m) => `${m}${MINI_IFRAME_GUARD}`);
+    } else if (/<html\b[^>]*>/i.test(stripped)) {
+      miniSrcDoc = stripped.replace(
+        /<html\b[^>]*>/i,
+        (m) => `${m}<head>${MINI_IFRAME_GUARD}</head>`
+      );
+    } else {
+      miniSrcDoc = `<!DOCTYPE html><html><head>${MINI_IFRAME_GUARD}</head><body>${stripped}</body></html>`;
+    }
+  }
+
+  const result: HtmlCardPreviewInfo = {
+    title: cleanTitle,
+    snippet,
+    hasVisualBody,
+    miniSrcDoc,
+  };
+  htmlCardCache.set(cacheKey, result);
+  return result;
+}

@@ -19,6 +19,7 @@ import {
 } from "../preview/docxPreview";
 import { renderPdfPeekPages } from "../preview/pdfPreview";
 import {
+  HTML_PREVIEW_EXTENSIONS,
   parseDelimitedTable,
   parsePptxPreview,
   parseXlsxPreview,
@@ -397,6 +398,14 @@ export function TriageModal({
                         </div>
                       ) : null;
                     })()
+                  ) : HTML_PREVIEW_EXTENSIONS.has(current.extension.toUpperCase()) &&
+                    (current.fullText || current.previewText) ? (
+                    <iframe
+                      title={`Preview of ${current.fileName}`}
+                      sandbox=""
+                      srcDoc={current.fullText ?? current.previewText ?? ""}
+                      className="triage-html-frame"
+                    />
                   ) : current.extension.toUpperCase() === "MD" &&
                     current.kind !== "note" &&
                     (current.fullText || current.previewText) ? (

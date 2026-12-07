@@ -1,12 +1,17 @@
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { Cloud, FileText, Folder } from "lucide-react";
+import { Cloud, FileText, Folder, Globe } from "lucide-react";
 import type { CardDimensions, FileEntry } from "../backend/types";
+import {
+  HTML_PREVIEW_EXTENSIONS,
+  analyzeHtmlForCardPreview,
+} from "../preview/richPreviews";
 
 export interface CardItemProps {
   entry: FileEntry;
@@ -154,6 +159,21 @@ export function CardItem({
     .join(" ");
 
   const thumbUrl = resolvedThumbnailUrl || entry.thumbnailUrl || null;
+  const isHtmlFile =
+    entry.kind === "file" && HTML_PREVIEW_EXTENSIONS.has(entry.extension.toUpperCase());
+
+  const htmlPreview = useMemo(() => {
+    if (!isHtmlFile || concealed) return null;
+    const raw = entry.fullText ?? entry.previewText ?? "";
+    if (!raw) return null;
+    return analyzeHtmlForCardPreview(
+      `${entry.id}:${entry.modifiedAtMs}`,
+      raw,
+      entry.fileName
+    );
+  }, [concealed, entry.fileName, entry.fullText, entry.id, entry.modifiedAtMs, entry.previewText, isHtmlFile]);
+
+  const htmlScale = Math.max(0.1, (cardWidth - 10) / 760);
 
   const renameInputEl = (
     <input
@@ -304,6 +324,33 @@ export function CardItem({
                     : "Explorer"}
                 </span>
               </div>
+            ) : isHtmlFile ? (
+              htmlPreview?.hasVisualBody && htmlPreview.miniSrcDoc ? (
+                <div className="html-mini-page-wrap">
+                  <iframe
+                    title={htmlPreview.title}
+                    sandbox=""
+                    loading="lazy"
+                    tabIndex={-1}
+                    srcDoc={htmlPreview.miniSrcDoc}
+                    className="html-mini-iframe"
+                    style={{ transform: `scale(${htmlScale})` }}
+                  />
+                </div>
+              ) : (
+                <div className="html-fallback-card">
+                  <div className="html-fallback-bar">
+                    <Globe size={11} strokeWidth={1.7} />
+                    <span>Web Page</span>
+                  </div>
+                  <div className="html-fallback-title">
+                    {htmlPreview?.title ?? entry.fileName.replace(/\.(html|htm)$/i, "")}
+                  </div>
+                  {htmlPreview?.snippet && (
+                    <div className="html-fallback-snippet">{htmlPreview.snippet}</div>
+                  )}
+                </div>
+              )
             ) : thumbUrl ? (
               <img
                 src={thumbUrl}

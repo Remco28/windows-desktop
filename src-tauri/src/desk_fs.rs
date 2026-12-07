@@ -65,11 +65,11 @@ fn system_time_to_ms(t: SystemTime) -> u64 {
         .unwrap_or(0)
 }
 
-fn extract_text_preview(path: &Path) -> (Option<String>, Option<String>, Option<String>) {
+fn extract_text_preview(path: &Path, max_bytes: usize) -> (Option<String>, Option<String>, Option<String>) {
     let Ok(raw) = fs::read(path) else {
         return (None, None, None);
     };
-    let slice = if raw.len() > 24_576 { &raw[..24_576] } else { &raw };
+    let slice = if raw.len() > max_bytes { &raw[..max_bytes] } else { &raw };
     let text = String::from_utf8_lossy(slice).trim().to_string();
     if text.is_empty() {
         return (None, None, None);
@@ -154,7 +154,12 @@ pub fn scan_desk_directory(root: &Path) -> Result<Vec<FileEntryDto>, String> {
             let content = fs::read_to_string(&path).unwrap_or_default();
             (None, Some(content.clone()), Some(content))
         } else if TEXT_EXTENSIONS.contains(&ext_upper.as_str()) {
-            extract_text_preview(&path)
+            let max_bytes = if ext_upper == "HTML" || ext_upper == "HTM" {
+                131_072
+            } else {
+                24_576
+            };
+            extract_text_preview(&path, max_bytes)
         } else {
             (None, None, None)
         };

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  analyzeHtmlForCardPreview,
   excelColRefToIndex,
   parseDelimitedTable,
   renderMarkdownPreviewHtml,
@@ -45,5 +46,21 @@ describe("richPreviews zero-bloat parsers", () => {
     expect(html).toContain("☐");
     expect(html).not.toContain("<script>");
     expect(html).toContain("&lt;script&gt;");
+  });
+
+  it("uses live mini-page for static HTML reports and falls back cleanly for JS-only SPA shells", () => {
+    const report = `<!DOCTYPE html><html><head><title>Budget Report #9</title><style>body{background:#fff}</style></head><body><h1>Q4 Budget Summary</h1><p>Total spend came in 12% under target.</p><script>fetch('https://evil.test')</script></body></html>`;
+    const staticInfo = analyzeHtmlForCardPreview("k-report", report, "budget-no-9.html");
+    expect(staticInfo.hasVisualBody).toBe(true);
+    expect(staticInfo.title).toBe("Budget Report #9");
+    expect(staticInfo.miniSrcDoc).toContain("Q4 Budget Summary");
+    expect(staticInfo.miniSrcDoc).not.toContain("evil.test");
+    expect(staticInfo.miniSrcDoc).toContain("Content-Security-Policy");
+
+    const spaShell = `<!DOCTYPE html><html><head><title>Vite App</title></head><body><div id="root"></div><script type="module" src="/main.js"></script></body></html>`;
+    const spaInfo = analyzeHtmlForCardPreview("k-spa", spaShell, "app.html");
+    expect(spaInfo.hasVisualBody).toBe(false);
+    expect(spaInfo.miniSrcDoc).toBeNull();
+    expect(spaInfo.title).toBe("Vite App");
   });
 });
