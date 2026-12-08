@@ -2,6 +2,8 @@ export type DeskPattern = "none" | "dots" | "grid" | "grain";
 export type CardElevation = "flat" | "soft" | "crisp";
 export type CornerStyle = "sharp" | "rounded" | "soft";
 export type FontStyle = "sans" | "editorial" | "mono";
+export type DeskStylePreset = "studio" | "blotter" | "blocks" | "fluent";
+export type ThemeAppearance = "light" | "dark";
 
 export interface DeskThemeColors {
   deskBg: string;
@@ -26,6 +28,9 @@ export interface DeskTheme {
   cardElevation: CardElevation;
   cornerStyle: CornerStyle;
   fontStyle: FontStyle;
+  stylePreset?: DeskStylePreset;
+  appearance?: ThemeAppearance;
+  tagline?: string;
   builtIn?: boolean;
 }
 
@@ -55,13 +60,19 @@ const VALID_PATTERNS: DeskPattern[] = ["none", "dots", "grid", "grain"];
 const VALID_ELEVATIONS: CardElevation[] = ["flat", "soft", "crisp"];
 const VALID_CORNERS: CornerStyle[] = ["sharp", "rounded", "soft"];
 const VALID_FONTS: FontStyle[] = ["sans", "editorial", "mono"];
+const VALID_STYLE_PRESETS: DeskStylePreset[] = [
+  "studio",
+  "blotter",
+  "blocks",
+  "fluent",
+];
 
 export const DEFAULT_STACK_PALETTE = [
-  "#C4633E",
-  "#3B6FD8",
-  "#3D8B68",
-  "#8E5EC2",
-  "#C9922B",
+  "#FF6B6B",
+  "#3B82F6",
+  "#10B981",
+  "#F4B400",
+  "#8B5CF6",
 ];
 
 export function hexToRgb(hex: string): [number, number, number] {
@@ -165,7 +176,7 @@ export function parseAndValidateTheme(rawInput: string): ThemeValidationResult {
   for (const key of REQUIRED_COLOR_KEYS) {
     const val = rawColors[key];
     if (typeof val !== "string" || !HEX_RE.test(val.trim())) {
-      errors.push(`colors.${key} must be a 6-digit hex color (e.g. "#EFECE6").`);
+      errors.push(`colors.${key} must be a 6-digit hex color (e.g. "#F8F5EE").`);
     } else {
       colors[key] = val.trim().toUpperCase();
     }
@@ -220,6 +231,15 @@ export function parseAndValidateTheme(rawInput: string): ThemeValidationResult {
         return "sans" as FontStyle;
       })();
 
+  let stylePreset: DeskStylePreset | undefined;
+  if (obj.stylePreset !== undefined) {
+    if (VALID_STYLE_PRESETS.includes(obj.stylePreset as DeskStylePreset)) {
+      stylePreset = obj.stylePreset as DeskStylePreset;
+    } else {
+      warnings.push(`Unknown stylePreset "${String(obj.stylePreset)}"; defaulted to "studio".`);
+    }
+  }
+
   if (errors.length > 0) {
     return { ok: false, errors, warnings };
   }
@@ -261,6 +281,7 @@ export function parseAndValidateTheme(rawInput: string): ThemeValidationResult {
       cardElevation,
       cornerStyle,
       fontStyle,
+      stylePreset,
       builtIn: false,
     },
     errors,
@@ -270,55 +291,104 @@ export function parseAndValidateTheme(rawInput: string): ThemeValidationResult {
 
 export function deriveCssVariables(theme: DeskTheme): Record<string, string> {
   const { colors, cardElevation, cornerStyle, fontStyle } = theme;
+  const stylePreset: DeskStylePreset = theme.stylePreset ?? "studio";
   const isDarkDesk = relativeLuminance(colors.deskBg) < 0.25;
+  const isDarkChrome = relativeLuminance(colors.chromeBg) < 0.25;
+  const onAccent =
+    relativeLuminance(colors.accent) > 0.42 ? "#141B26" : "#FFFFFF";
 
   const surfaceHover = mixHex(colors.surface, colors.ink, isDarkDesk ? 0.08 : 0.05);
   const noteBorder = mixHex(colors.noteBg, colors.noteInk, 0.22);
-  const deskPatternColor = hexWithAlpha(colors.ink, isDarkDesk ? 0.09 : 0.08);
+  const deskPatternColor = hexWithAlpha(colors.ink, isDarkDesk ? 0.1 : 0.085);
   const accentSoft = hexWithAlpha(colors.accent, isDarkDesk ? 0.2 : 0.13);
   const dangerSoft = hexWithAlpha(colors.danger, isDarkDesk ? 0.2 : 0.12);
+
+  // Chrome-aware tokens so a dark command bar (e.g. Architect's Blotter Light)
+  // always gets high-contrast labels, counts, and button surfaces.
+  const chromeInk = isDarkChrome ? "#F1F5F9" : colors.ink;
+  const chromeMuted = isDarkChrome ? "#9BA8BC" : colors.muted;
+  const chromeBorder = isDarkChrome
+    ? "rgba(255, 255, 255, 0.14)"
+    : mixHex(colors.chromeBg, colors.ink, 0.14);
+  const chromeHover = isDarkChrome
+    ? "rgba(255, 255, 255, 0.09)"
+    : hexWithAlpha(colors.ink, 0.06);
+  const chromeBtnBg = isDarkChrome
+    ? mixHex(colors.chromeBg, "#FFFFFF", 0.08)
+    : colors.cardBg;
+  const chromeAccent =
+    isDarkChrome && relativeLuminance(colors.accent) < 0.25
+      ? "#7BA7F0"
+      : colors.accent;
+  const chromeAccentSoft = hexWithAlpha(chromeAccent, isDarkChrome ? 0.24 : 0.14);
 
   const shadows: Record<CardElevation, { rest: string; lift: string }> = {
     flat: {
       rest: "none",
       lift: isDarkDesk
-        ? "0 6px 18px rgba(0, 0, 0, 0.45)"
-        : "0 6px 16px rgba(15, 20, 30, 0.12)",
+        ? "0 8px 22px rgba(0, 0, 0, 0.48)"
+        : "0 6px 16px rgba(15, 23, 42, 0.12)",
     },
     soft: {
       rest: isDarkDesk
-        ? "0 3px 10px rgba(0, 0, 0, 0.34)"
-        : "0 2px 6px rgba(24, 20, 14, 0.08), 0 1px 2px rgba(24, 20, 14, 0.05)",
+        ? "0 2px 4px rgba(0, 0, 0, 0.36), 0 8px 18px -6px rgba(0, 0, 0, 0.48)"
+        : stylePreset === "studio"
+          ? "0 1px 1px rgba(70, 50, 30, 0.14), 0 6px 14px -4px rgba(70, 50, 30, 0.16)"
+          : "0 2px 6px rgba(15, 23, 42, 0.07), 0 1px 2px rgba(15, 23, 42, 0.05)",
       lift: isDarkDesk
-        ? "0 12px 28px rgba(0, 0, 0, 0.52)"
-        : "0 10px 24px rgba(24, 20, 14, 0.16), 0 2px 6px rgba(24, 20, 14, 0.08)",
+        ? "0 14px 30px rgba(0, 0, 0, 0.56)"
+        : stylePreset === "studio"
+          ? "0 2px 4px rgba(70, 50, 30, 0.16), 0 14px 28px -6px rgba(70, 50, 30, 0.22)"
+          : "0 12px 24px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.07)",
     },
     crisp: {
-      rest: isDarkDesk
-        ? "0 2px 0 rgba(0, 0, 0, 0.45), 0 4px 10px rgba(0, 0, 0, 0.28)"
-        : "0 2px 0 rgba(24, 20, 14, 0.09), 0 3px 8px rgba(24, 20, 14, 0.08)",
+      rest:
+        stylePreset === "blocks"
+          ? isDarkDesk
+            ? "0 3px 0 rgba(0, 0, 0, 0.48), 0 6px 14px rgba(0, 0, 0, 0.32)"
+            : "0 3px 0 rgba(31, 41, 55, 0.12), 0 4px 10px rgba(31, 41, 55, 0.06)"
+          : isDarkDesk
+            ? "0 2px 0 rgba(0, 0, 0, 0.45), 0 4px 10px rgba(0, 0, 0, 0.28)"
+            : "0 2px 6px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.05)",
       lift: isDarkDesk
         ? "0 14px 30px rgba(0, 0, 0, 0.6)"
-        : "0 12px 26px rgba(24, 20, 14, 0.2)",
+        : "0 12px 26px rgba(15, 23, 42, 0.18)",
     },
   };
 
   const radii: Record<CornerStyle, { sm: string; md: string }> = {
-    sharp: { sm: "2px", md: "4px" },
-    rounded: { sm: "4px", md: "8px" },
-    soft: { sm: "6px", md: "12px" },
+    sharp: { sm: "4px", md: "5px" },
+    rounded: { sm: "6px", md: "8px" },
+    soft: { sm: "8px", md: "12px" },
   };
 
   const fonts: Record<FontStyle, string> = {
-    sans: "var(--font-sans)",
+    sans: stylePreset === "fluent" ? "var(--font-fluent)" : "var(--font-sans)",
     editorial: "var(--font-editorial)",
     mono: "var(--font-mono)",
   };
+
+  const displayFont =
+    stylePreset === "studio" || stylePreset === "blocks"
+      ? "var(--font-display)"
+      : fonts[fontStyle];
+
+  const motionEase =
+    stylePreset === "studio" || stylePreset === "blocks"
+      ? "cubic-bezier(0.34, 1.4, 0.64, 1)"
+      : "cubic-bezier(0.22, 1, 0.36, 1)";
 
   return {
     "--desk-bg": colors.deskBg,
     "--desk-pattern-color": deskPatternColor,
     "--chrome-bg": colors.chromeBg,
+    "--chrome-ink": chromeInk,
+    "--chrome-muted": chromeMuted,
+    "--chrome-border": chromeBorder,
+    "--chrome-hover": chromeHover,
+    "--chrome-btn-bg": chromeBtnBg,
+    "--chrome-accent": chromeAccent,
+    "--chrome-accent-soft": chromeAccentSoft,
     "--surface": colors.surface,
     "--surface-hover": surfaceHover,
     "--card-bg": colors.cardBg,
@@ -329,6 +399,7 @@ export function deriveCssVariables(theme: DeskTheme): Record<string, string> {
     "--note-ink": colors.noteInk,
     "--border": colors.border,
     "--accent": colors.accent,
+    "--on-accent": onAccent,
     "--accent-soft": accentSoft,
     "--danger": colors.danger,
     "--danger-soft": dangerSoft,
@@ -337,12 +408,17 @@ export function deriveCssVariables(theme: DeskTheme): Record<string, string> {
     "--radius-sm": radii[cornerStyle].sm,
     "--radius-md": radii[cornerStyle].md,
     "--font-ui": fonts[fontStyle],
+    "--font-heading": displayFont,
+    "--motion-ease": motionEase,
   };
 }
 
 export function applyThemeToDocument(theme: DeskTheme): void {
   const vars = deriveCssVariables(theme);
   const root = document.documentElement;
+  const isDarkDesk = relativeLuminance(theme.colors.deskBg) < 0.25;
+  root.dataset.deskStyle = theme.stylePreset ?? "studio";
+  root.dataset.deskAppearance = theme.appearance ?? (isDarkDesk ? "dark" : "light");
   for (const [key, value] of Object.entries(vars)) {
     root.style.setProperty(key, value);
   }

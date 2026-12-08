@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Check, Copy, Plus, Trash2, X } from "lucide-react";
+import { AlertTriangle, Check, Copy, Moon, Plus, Sun, Trash2, X } from "lucide-react";
 import { buildAiThemePrompt } from "../theme/aiPrompt";
+import { STYLE_FAMILIES } from "../theme/presets";
 import {
   applyThemeToDocument,
   parseAndValidateTheme,
@@ -30,9 +31,19 @@ export function ThemePickerBody({
   const [jsonDraft, setJsonDraft] = useState("");
   const [promptFallback, setPromptFallback] = useState(false);
 
+  const themeById = useMemo(
+    () => new Map(themes.map((t) => [t.id, t])),
+    [themes]
+  );
+
+  const customThemes = useMemo(
+    () => themes.filter((t) => !t.builtIn),
+    [themes]
+  );
+
   const activeTheme = useMemo(
-    () => themes.find((t) => t.id === activeThemeId) ?? themes[0],
-    [themes, activeThemeId]
+    () => themeById.get(activeThemeId) ?? themes[0],
+    [themeById, activeThemeId, themes]
   );
 
   const validation = useMemo(() => {
@@ -50,6 +61,12 @@ export function ThemePickerBody({
       applyThemeToDocument(activeTheme);
     }
   }, [active, importOpen, validation, activeTheme]);
+
+  function selectThemeId(id: string) {
+    setImportOpen(false);
+    setJsonDraft("");
+    onSelectTheme(id);
+  }
 
   async function handleCopyAiPrompt() {
     const promptText = buildAiThemePrompt();
@@ -86,49 +103,125 @@ export function ThemePickerBody({
 
   return (
     <>
-      <div className="theme-grid">
-        {themes.map((theme) => {
-          const selected = theme.id === activeThemeId;
+      <div className="style-family-list" role="radiogroup" aria-label="Desk style themes">
+        {STYLE_FAMILIES.map((family) => {
+          const lightTheme = themeById.get(family.lightId);
+          const darkTheme = themeById.get(family.darkId);
+          if (!lightTheme || !darkTheme) return null;
+
+          const lightSelected = activeThemeId === lightTheme.id;
+          const darkSelected = activeThemeId === darkTheme.id;
+          const familyActive = lightSelected || darkSelected;
+          const previewTheme = darkSelected ? darkTheme : lightTheme;
+
           return (
-            <div key={theme.id} className="theme-chip-wrap">
+            <div
+              key={family.id}
+              className={`style-family-row${familyActive ? " is-active" : ""}`}
+            >
               <button
                 type="button"
-                className={`theme-chip${selected ? " is-selected" : ""}`}
-                onClick={() => {
-                  setImportOpen(false);
-                  setJsonDraft("");
-                  onSelectTheme(theme.id);
-                }}
+                className="style-family-main"
+                onClick={() =>
+                  selectThemeId(
+                    activeTheme?.appearance === "dark" ? darkTheme.id : lightTheme.id
+                  )
+                }
               >
                 <span
-                  className="theme-swatch"
+                  className="style-family-swatch"
                   style={{
-                    backgroundColor: theme.colors.deskBg,
-                    borderColor: theme.colors.border,
+                    backgroundColor: previewTheme.colors.deskBg,
+                    borderColor: previewTheme.colors.border,
                   }}
                 >
                   <span
-                    className="theme-swatch-accent"
-                    style={{ backgroundColor: theme.colors.accent }}
+                    className="style-family-swatch-bar"
+                    style={{ backgroundColor: previewTheme.colors.chromeBg }}
+                  />
+                  <span
+                    className="style-family-swatch-dot"
+                    style={{ backgroundColor: previewTheme.colors.accent }}
                   />
                 </span>
-                <span className="theme-chip-name">{theme.name}</span>
+                <span className="style-family-copy">
+                  <span className="style-family-name">{family.name}</span>
+                  <span className="style-family-tagline">{family.tagline}</span>
+                </span>
               </button>
-              {!theme.builtIn && (
+
+              <div className="style-mode-toggle" role="group" aria-label={`${family.name} appearance`}>
                 <button
                   type="button"
-                  className="theme-delete-btn"
-                  title={`Remove ${theme.name}`}
-                  aria-label={`Remove ${theme.name}`}
-                  onClick={() => onDeleteCustomTheme(theme.id)}
+                  className={`style-mode-btn${lightSelected ? " is-selected" : ""}`}
+                  aria-pressed={lightSelected}
+                  title={`${family.name} — Light`}
+                  onClick={() => selectThemeId(lightTheme.id)}
                 >
-                  <Trash2 size={14} strokeWidth={1.65} />
+                  <Sun size={13} strokeWidth={1.8} />
+                  <span>Light</span>
                 </button>
-              )}
+                <button
+                  type="button"
+                  className={`style-mode-btn${darkSelected ? " is-selected" : ""}`}
+                  aria-pressed={darkSelected}
+                  title={`${family.name} — Dark`}
+                  onClick={() => selectThemeId(darkTheme.id)}
+                >
+                  <Moon size={13} strokeWidth={1.8} />
+                  <span>Dark</span>
+                </button>
+              </div>
             </div>
           );
         })}
       </div>
+
+      {customThemes.length > 0 && (
+        <>
+          <div className="popover-divider" />
+          <div className="custom-themes-section">
+            <div className="section-caption">Custom Themes</div>
+            <div className="theme-grid">
+              {customThemes.map((theme) => {
+                const selected = theme.id === activeThemeId;
+                return (
+                  <div key={theme.id} className="theme-chip-wrap">
+                    <button
+                      type="button"
+                      className={`theme-chip${selected ? " is-selected" : ""}`}
+                      onClick={() => selectThemeId(theme.id)}
+                    >
+                      <span
+                        className="theme-swatch"
+                        style={{
+                          backgroundColor: theme.colors.deskBg,
+                          borderColor: theme.colors.border,
+                        }}
+                      >
+                        <span
+                          className="theme-swatch-accent"
+                          style={{ backgroundColor: theme.colors.accent }}
+                        />
+                      </span>
+                      <span className="theme-chip-name">{theme.name}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="theme-delete-btn"
+                      title={`Remove ${theme.name}`}
+                      aria-label={`Remove ${theme.name}`}
+                      onClick={() => onDeleteCustomTheme(theme.id)}
+                    >
+                      <Trash2 size={14} strokeWidth={1.65} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </>
+      )}
 
       <div className="popover-divider" />
 

@@ -3,6 +3,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
@@ -242,7 +243,8 @@ export function StackGroup({
         width: fp.width,
         height: fp.height,
         zIndex: draggingStack ? 460 : cardsPopoverOpen ? 440 : stack.zIndex,
-      }}
+        "--stack-color": stack.color,
+      } as CSSProperties}
       onPointerDown={(e) => {
         if (!focused) {
           onStackDragStart(e);

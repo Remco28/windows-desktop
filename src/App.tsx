@@ -128,7 +128,7 @@ import {
   type ViewportSize,
   type ZDirection,
 } from "./state/deskStore";
-import { DEFAULT_THEME_ID, STARTER_THEMES } from "./theme/presets";
+import { DEFAULT_THEME_ID, resolveThemeId, STARTER_THEMES } from "./theme/presets";
 import {
   DEFAULT_STACK_PALETTE,
   applyThemeToDocument,
@@ -254,7 +254,10 @@ export function App() {
   );
 
   const metadata = history?.present ?? null;
-  const activeThemeId = metadata?.activeThemeId ?? DEFAULT_THEME_ID;
+  const activeThemeId = useMemo(
+    () => resolveThemeId(metadata?.activeThemeId, allThemes),
+    [metadata?.activeThemeId, allThemes]
+  );
   const activeTheme = useMemo(
     () => allThemes.find((t) => t.id === activeThemeId) ?? STARTER_THEMES[0],
     [allThemes, activeThemeId]
@@ -3634,7 +3637,7 @@ export function App() {
           <div className="topbar-utility-group" role="group" aria-label="Desk Actions">
             <button
               type="button"
-              className="ui-btn ui-btn-quiet"
+              className="ui-btn ui-btn-note-action"
               title={
                 activeStackTab
                   ? `Add Note inside ${activeStackTab.label}`

@@ -22,7 +22,7 @@ Built with **Tauri v2 (Rust)** + **React + TypeScript + Vite**.
 - **Snoozing Stacks:** Put a Stack away for hours, days, a week, or until a specific date/time. When time is up, it wakes back toward the center of the Desk.
 - **Inline Notes:** Drop quick plain-text/Markdown Notes onto the Desk or right inside a Stack—saved as real `note-*.md` files on disk.
 - **Universal Spacebar Peek & Live Previews:** Bundled PDF.js renders page-1 thumbnails on local PDF cards and scrollable multi-page previews in `Space` **Peek**; crisp native Peek previews for Word (`.docx`), Excel (`.xlsx` with sheet tabs), CSV/TSV tables, formatted Markdown (`.md`), sandboxed HTML (`.html`), PowerPoint (`.pptx`), ZIP archive listings (`.zip`), inline video/audio playback (`.mp4`, `.webm`, `.mp3`, `.wav`), and full-res images (`.png`, `.jpg`, `.svg`); real Win32 Shell icons render on `.lnk` shortcuts; one-click global or per-Stack/Card **Previews** privacy toggle.
-- **Token-Driven Theme Engine + AI Theme Creator:** 4 starter themes (*Warm Desk Mat*, *Matte Dark*, *Crisp Paper*, *Drafting Slate*), 3 card size presets (*Compact / Standard / Roomy*), and a zero-API-key **Copy AI Prompt → Paste JSON** live-preview theme importer with WCAG contrast checks.
+- **Token-Driven Theme Engine + AI Theme Creator:** 4 Team Remco–derived Style Families in Light & Dark (*Studio Table*, *Architect's Blotter*, *Sunlit Blocks*, *Windows 11 Crisp*), 3 card size presets (*Compact / Standard / Roomy*), and a zero-API-key **Copy AI Prompt → Paste JSON** live-preview theme importer with WCAG contrast checks.
 
 ---
 
@@ -93,5 +93,6 @@ Desktop by Teamremco uses a per-user Windows installer (`currentUser` NSIS / MSI
 ## Docs
 
 - Product & Interface Spec: [`docs/DESIGN.md`](./docs/DESIGN.md)
+- Brand & Style System: [`docs/BRAND.md`](./docs/BRAND.md)
 - Architecture & Build Plan: [`docs/PLAN.md`](./docs/PLAN.md)
 - Standalone Concept Mockup: [`docs/mockup.html`](./docs/mockup.html)

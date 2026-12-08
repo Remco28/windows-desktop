@@ -1,9 +1,6 @@
-import "@fontsource/inter/400.css";
-import "@fontsource/inter/600.css";
-import "@fontsource/newsreader/400.css";
-import "@fontsource/newsreader/600.css";
-import "@fontsource/jetbrains-mono/400.css";
-import "@fontsource/jetbrains-mono/600.css";
+import "@fontsource/newsreader/latin-400.css";
+import "@fontsource/newsreader/latin-600.css";
+import "./styles/fonts.css";
 import "./styles/tokens.css";
 
 import { StrictMode } from "react";
