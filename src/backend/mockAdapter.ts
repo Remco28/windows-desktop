@@ -8,6 +8,7 @@ import type {
   FileEntry,
   PinnedCabinet,
   RenameResult,
+  ShellMenuSnapshot,
   TransferRecord,
   TransferResult,
 } from "./types";
@@ -337,6 +338,7 @@ export class MockDeskBackend implements DeskBackend {
           pinnedCabinets: Array.isArray(parsed.pinnedCabinets)
             ? parsed.pinnedCabinets
             : DEFAULT_MOCK_CABINETS,
+          contextMenuMode: parsed.contextMenuMode === "desk" ? "desk" : "unified",
         };
       }
     } catch {
@@ -348,6 +350,7 @@ export class MockDeskBackend implements DeskBackend {
       cardDensity: "compact",
       windowBounds: null,
       pinnedCabinets: DEFAULT_MOCK_CABINETS,
+      contextMenuMode: "unified",
     };
   }
 
@@ -577,6 +580,148 @@ export class MockDeskBackend implements DeskBackend {
       transferred,
       message: `${verb} ${transferred.length} item(s) onto Desktop`,
     };
+  }
+
+  async queryShellMenu(entries: FileEntry[]): Promise<ShellMenuSnapshot> {
+    const first = entries[0];
+    if (!first) return { sessionId: 0, items: [] };
+    return {
+      sessionId: Date.now(),
+      items: [
+        {
+          id: 101,
+          label: "Open",
+          verb: "open",
+          isSeparator: false,
+          disabled: false,
+          isDefault: true,
+          iconDataUrl: null,
+          children: [],
+        },
+        {
+          id: 102,
+          label: "Open with",
+          verb: null,
+          isSeparator: false,
+          disabled: false,
+          isDefault: false,
+          iconDataUrl: null,
+          children: [
+            {
+              id: 1021,
+              label: "Microsoft Edge",
+              verb: null,
+              isSeparator: false,
+              disabled: false,
+              isDefault: false,
+              iconDataUrl: null,
+              children: [],
+            },
+            {
+              id: 1022,
+              label: "Notepad",
+              verb: null,
+              isSeparator: false,
+              disabled: false,
+              isDefault: false,
+              iconDataUrl: null,
+              children: [],
+            },
+            {
+              id: 1023,
+              label: "Choose another app",
+              verb: null,
+              isSeparator: false,
+              disabled: false,
+              isDefault: false,
+              iconDataUrl: null,
+              children: [],
+            },
+          ],
+        },
+        {
+          id: 103,
+          label: "OneDrive · Always keep on this device",
+          verb: null,
+          isSeparator: false,
+          disabled: false,
+          isDefault: false,
+          iconDataUrl: null,
+          children: [],
+        },
+        {
+          id: 104,
+          label: "Send to",
+          verb: null,
+          isSeparator: false,
+          disabled: false,
+          isDefault: false,
+          iconDataUrl: null,
+          children: [
+            {
+              id: 1041,
+              label: "Compressed (zipped) folder",
+              verb: null,
+              isSeparator: false,
+              disabled: false,
+              isDefault: false,
+              iconDataUrl: null,
+              children: [],
+            },
+            {
+              id: 1042,
+              label: "Desktop (create shortcut)",
+              verb: null,
+              isSeparator: false,
+              disabled: false,
+              isDefault: false,
+              iconDataUrl: null,
+              children: [],
+            },
+          ],
+        },
+        {
+          id: 0,
+          label: "",
+          verb: null,
+          isSeparator: true,
+          disabled: false,
+          isDefault: false,
+          iconDataUrl: null,
+          children: [],
+        },
+        {
+          id: 105,
+          label: "Copy as path",
+          verb: "copyaspath",
+          isSeparator: false,
+          disabled: false,
+          isDefault: false,
+          iconDataUrl: null,
+          children: [],
+        },
+        {
+          id: 106,
+          label: "Properties",
+          verb: "properties",
+          isSeparator: false,
+          disabled: false,
+          isDefault: false,
+          iconDataUrl: null,
+          children: [],
+        },
+      ],
+    };
+  }
+
+  async invokeShellMenuItem(_sessionId: number, commandId: number): Promise<string> {
+    return `Invoked Windows Shell command #${commandId} (preview mode)`;
+  }
+
+  async closeShellMenu(_sessionId: number): Promise<void> {}
+
+  async showClassicShellMenu(entries: FileEntry[]): Promise<string | null> {
+    return `Classic Windows menu for ${entries.length} item(s) (Windows only)`;
   }
 
   async trashEntry(entry: FileEntry): Promise<void> {

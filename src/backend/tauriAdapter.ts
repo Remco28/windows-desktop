@@ -11,6 +11,7 @@ import type {
   FileEntry,
   LegacyDeskMetadataV1,
   RenameResult,
+  ShellMenuSnapshot,
   TransferRecord,
   TransferResult,
 } from "./types";
@@ -58,6 +59,7 @@ export class TauriDeskBackend implements DeskBackend {
       cardDensity: loaded.cardDensity || "compact",
       windowBounds: loaded.windowBounds ?? null,
       pinnedCabinets: Array.isArray(loaded.pinnedCabinets) ? loaded.pinnedCabinets : [],
+      contextMenuMode: loaded.contextMenuMode === "desk" ? "desk" : "unified",
     };
   }
 
@@ -177,6 +179,26 @@ export class TauriDeskBackend implements DeskBackend {
 
   async clipboardPasteFiles(): Promise<TransferResult> {
     return invoke<TransferResult>("clipboard_paste_files");
+  }
+
+  async queryShellMenu(entries: FileEntry[]): Promise<ShellMenuSnapshot> {
+    return invoke<ShellMenuSnapshot>("query_shell_menu", {
+      relativePaths: entries.map((e) => e.relativePath),
+    });
+  }
+
+  async invokeShellMenuItem(sessionId: number, commandId: number): Promise<string> {
+    return invoke<string>("invoke_shell_menu_item", { sessionId, commandId });
+  }
+
+  async closeShellMenu(sessionId: number): Promise<void> {
+    await invoke("close_shell_menu", { sessionId });
+  }
+
+  async showClassicShellMenu(entries: FileEntry[]): Promise<string | null> {
+    return invoke<string | null>("show_classic_shell_menu", {
+      relativePaths: entries.map((e) => e.relativePath),
+    });
   }
 
   async trashEntry(entry: FileEntry): Promise<void> {

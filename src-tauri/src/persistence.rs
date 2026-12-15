@@ -18,6 +18,10 @@ fn default_card_density() -> String {
     "compact".to_string()
 }
 
+fn default_context_menu_mode() -> String {
+    "unified".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PinnedCabinet {
@@ -38,6 +42,8 @@ pub struct AppSettings {
     pub window_bounds: Option<WindowBounds>,
     #[serde(default)]
     pub pinned_cabinets: Vec<PinnedCabinet>,
+    #[serde(default = "default_context_menu_mode")]
+    pub context_menu_mode: String,
 }
 
 impl Default for AppSettings {
@@ -48,6 +54,7 @@ impl Default for AppSettings {
             card_density: default_card_density(),
             window_bounds: None,
             pinned_cabinets: Vec::new(),
+            context_menu_mode: default_context_menu_mode(),
         }
     }
 }

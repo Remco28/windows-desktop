@@ -149,10 +149,29 @@ export interface RenameResult {
   newId: string;
 }
 
+export type ContextMenuMode = "unified" | "desk";
+
+export interface ShellMenuItem {
+  id: number;
+  label: string;
+  verb: string | null;
+  isSeparator: boolean;
+  disabled: boolean;
+  isDefault: boolean;
+  iconDataUrl: string | null;
+  children: ShellMenuItem[];
+}
+
+export interface ShellMenuSnapshot {
+  sessionId: number;
+  items: ShellMenuItem[];
+}
+
 export interface AppSettings {
   globalHotkey: string | null;
   customDeskPath: string | null;
   cardDensity: CardDensity;
   windowBounds?: WindowBounds | null;
   pinnedCabinets: PinnedCabinet[];
+  contextMenuMode?: ContextMenuMode;
 }

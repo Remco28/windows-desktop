@@ -1,6 +1,15 @@
 import { useEffect, useState } from "react";
-import { Eye, EyeOff, Keyboard, LayoutGrid, Palette, SlidersHorizontal, X } from "lucide-react";
-import type { AppSettings, CardDensity } from "../backend/types";
+import {
+  Eye,
+  EyeOff,
+  Keyboard,
+  LayoutGrid,
+  MousePointerClick,
+  Palette,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
+import type { AppSettings, CardDensity, ContextMenuMode } from "../backend/types";
 import type { DeskTheme } from "../theme/schema";
 import { ThemePickerBody } from "./ThemePopover";
 
@@ -83,6 +92,15 @@ export function SettingsPopover({
     setSaving(true);
     try {
       await onSaveSettings({ ...settings, cardDensity: density });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function applyContextMenuMode(modeValue: ContextMenuMode) {
+    setSaving(true);
+    try {
+      await onSaveSettings({ ...settings, contextMenuMode: modeValue });
     } finally {
       setSaving(false);
     }
@@ -191,6 +209,40 @@ export function SettingsPopover({
                 Arrange Loose Cards
               </button>
             </div>
+          </div>
+
+          <div className="popover-divider" />
+
+          <div className="ai-themer-section">
+            <div className="section-caption">
+              <MousePointerClick
+                size={14}
+                strokeWidth={1.65}
+                style={{ verticalAlign: "text-bottom", marginRight: 6 }}
+              />
+              Icon Right-Click Menu
+            </div>
+            <div className="theme-grid">
+              <button
+                type="button"
+                disabled={saving}
+                className={`theme-chip${(settings.contextMenuMode ?? "unified") === "unified" ? " is-selected" : ""}`}
+                onClick={() => void applyContextMenuMode("unified")}
+              >
+                <span className="theme-chip-name">Unified Windows</span>
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                className={`theme-chip${settings.contextMenuMode === "desk" ? " is-selected" : ""}`}
+                onClick={() => void applyContextMenuMode("desk")}
+              >
+                <span className="theme-chip-name">Desk Only</span>
+              </button>
+            </div>
+            <p className="section-help">
+              Unified shows real Windows Shell actions (Open with, OneDrive, 7-Zip, Properties) styled in your theme. Shift+Right-Click always opens the classic Win32 menu.
+            </p>
           </div>
 
           <div className="popover-divider" />

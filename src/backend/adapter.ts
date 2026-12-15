@@ -5,6 +5,7 @@ import type {
   DeskSnapshot,
   FileEntry,
   RenameResult,
+  ShellMenuSnapshot,
   TransferRecord,
   TransferResult,
 } from "./types";
@@ -50,6 +51,10 @@ export interface DeskBackend {
   undoFileTransfer(records: TransferRecord[]): Promise<number>;
   clipboardSetFiles(entries: FileEntry[], cut: boolean): Promise<void>;
   clipboardPasteFiles(): Promise<TransferResult>;
+  queryShellMenu(entries: FileEntry[]): Promise<ShellMenuSnapshot>;
+  invokeShellMenuItem(sessionId: number, commandId: number): Promise<string>;
+  closeShellMenu(sessionId: number): Promise<void>;
+  showClassicShellMenu(entries: FileEntry[]): Promise<string | null>;
   trashEntry(entry: FileEntry): Promise<void>;
   subscribeFsChanges(onChange: () => void): Promise<() => void>;
   subscribeExternalFileDrop(

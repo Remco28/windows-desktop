@@ -2,6 +2,7 @@ mod clipboard_win;
 mod desk_fs;
 mod file_ops;
 mod persistence;
+mod shell_menu_win;
 mod shell_ops;
 mod thumbnails;
 mod window_win;
@@ -11,8 +12,9 @@ use file_ops::{TransferRecord, TransferResult};
 use persistence::AppSettings;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use shell_menu_win::ShellMenuSnapshotDto;
 use std::path::PathBuf;
-use tauri::{AppHandle, Manager, WindowEvent};
+use tauri::{AppHandle, Manager, WebviewWindow, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -244,6 +246,65 @@ async fn clipboard_paste_files() -> Result<TransferResult, String> {
     .map_err(|e| format!("Paste task failed: {e}"))?
 }
 
+#[cfg(windows)]
+fn extract_raw_hwnd(window: &WebviewWindow) -> isize {
+    window.hwnd().map(|h| h.0 as isize).unwrap_or(0)
+}
+
+#[cfg(not(windows))]
+fn extract_raw_hwnd(_window: &WebviewWindow) -> isize {
+    0
+}
+
+#[tauri::command]
+async fn query_shell_menu(
+    window: WebviewWindow,
+    relative_paths: Vec<String>,
+) -> Result<ShellMenuSnapshotDto, String> {
+    let root = resolve_desk_root()?;
+    // Validate paths stay inside Desk root before passing to Windows Shell
+    for rel in &relative_paths {
+        let _ = desk_fs::safe_child_path(&root, rel)?;
+    }
+    let owner_hwnd = extract_raw_hwnd(&window);
+    tauri::async_runtime::spawn_blocking(move || {
+        shell_menu_win::query_shell_menu(root, relative_paths, owner_hwnd)
+    })
+    .await
+    .map_err(|e| format!("Shell menu query failed: {e}"))?
+}
+
+#[tauri::command]
+async fn invoke_shell_menu_item(session_id: u64, command_id: u32) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        shell_menu_win::invoke_shell_menu_item(session_id, command_id)
+    })
+    .await
+    .map_err(|e| format!("Shell menu invoke failed: {e}"))?
+}
+
+#[tauri::command]
+fn close_shell_menu(session_id: u64) {
+    shell_menu_win::close_shell_menu(session_id);
+}
+
+#[tauri::command]
+async fn show_classic_shell_menu(
+    window: WebviewWindow,
+    relative_paths: Vec<String>,
+) -> Result<Option<String>, String> {
+    let root = resolve_desk_root()?;
+    for rel in &relative_paths {
+        let _ = desk_fs::safe_child_path(&root, rel)?;
+    }
+    let owner_hwnd = extract_raw_hwnd(&window);
+    tauri::async_runtime::spawn_blocking(move || {
+        shell_menu_win::show_classic_shell_menu(root, relative_paths, owner_hwnd)
+    })
+    .await
+    .map_err(|e| format!("Classic shell menu failed: {e}"))?
+}
+
 #[tauri::command]
 fn trash_entry(relative_path: String) -> Result<(), String> {
     let root = resolve_desk_root()?;
@@ -297,6 +358,10 @@ pub fn run() {
             undo_file_transfer,
             clipboard_set_files,
             clipboard_paste_files,
+            query_shell_menu,
+            invoke_shell_menu_item,
+            close_shell_menu,
+            show_classic_shell_menu,
             trash_entry,
         ])
         .run(tauri::generate_context!())

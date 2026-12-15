@@ -13,14 +13,18 @@ import {
   ArrowLeft,
   ArrowUpToLine,
   Clock,
+  Copy,
   Eye,
   EyeOff,
   FolderInput,
   Inbox,
   Layers,
   Monitor,
+  Pencil,
   Plus,
+  Scissors,
   Settings,
+  Trash2,
   Undo2,
   X,
 } from "lucide-react";
@@ -32,6 +36,7 @@ import {
   type DeskSnapshot,
   type FileEntry,
   type PinnedCabinet,
+  type ShellMenuItem,
   type StackData,
   type StackMemberLayout,
   type StackViewMode,
@@ -40,7 +45,12 @@ import {
 import { AiOrganizeModal } from "./components/AiOrganizeModal";
 import { CabinetsPopover } from "./components/CabinetsPopover";
 import { CardItem } from "./components/CardItem";
-import { ContextMenu, type ContextMenuRow } from "./components/ContextMenu";
+import {
+  ContextMenu,
+  type ContextMenuQuickBar,
+  type ContextMenuRow,
+} from "./components/ContextMenu";
+import { filterShellMenuItems, isShellRenameItem } from "./components/shellMenuFilter";
 import { DrawerPanel } from "./components/DrawerPanel";
 import { FilingCabinetBar } from "./components/FilingCabinetBar";
 import { PeekModal } from "./components/PeekModal";
@@ -195,6 +205,7 @@ export function App() {
     cardDensity: "compact",
     windowBounds: null,
     pinnedCabinets: [],
+    contextMenuMode: "unified",
   });
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -229,6 +240,14 @@ export function App() {
   const [editingNoteCardId, setEditingNoteCardId] = useState<string | null>(null);
   const [renamingCardId, setRenamingCardId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [shellMenuState, setShellMenuState] = useState<{
+    sessionId: number | null;
+    items: ShellMenuItem[];
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
+  const shellMenuSessionRef = useRef<number | null>(null);
+  const shellMenuReqSeqRef = useRef(0);
 
   // Live drag visuals & Filing Cabinet dock state
   const [draggingCardIds, setDraggingCardIds] = useState<Set<string>>(() => new Set());
@@ -1155,6 +1174,28 @@ export function App() {
     triageOpen,
   ]);
 
+  // Always release any active Win32 IContextMenu COM session when the menu closes or unmounts
+  useEffect(() => {
+    if (contextMenu !== null) return;
+    shellMenuReqSeqRef.current += 1;
+    const activeSession = shellMenuSessionRef.current;
+    if (activeSession !== null) {
+      shellMenuSessionRef.current = null;
+      void backend.closeShellMenu(activeSession);
+    }
+    setShellMenuState(null);
+  }, [backend, contextMenu]);
+
+  useEffect(() => {
+    return () => {
+      const activeSession = shellMenuSessionRef.current;
+      if (activeSession !== null) {
+        shellMenuSessionRef.current = null;
+        void backend.closeShellMenu(activeSession);
+      }
+    };
+  }, [backend]);
+
   if (!deskInfo || !metadata || !history) {
     return <div className="desk-loading">Loading Desk…</div>;
   }
@@ -1240,6 +1281,15 @@ export function App() {
       setSettings(nextSettings);
       if (nextSettings.cardDensity !== settings.cardDensity) {
         notify(`Card size: ${nextSettings.cardDensity}`);
+      } else if (
+        (nextSettings.contextMenuMode ?? "unified") !==
+        (settings.contextMenuMode ?? "unified")
+      ) {
+        notify(
+          (nextSettings.contextMenuMode ?? "unified") === "unified"
+            ? "Right-click menu: Unified Windows"
+            : "Right-click menu: Desk Only"
+        );
       } else {
         notify(
           nextSettings.globalHotkey
@@ -2696,9 +2746,301 @@ export function App() {
     notify(`Created ${note.fileName}`);
   }
 
-  // ---------- Context Menu Builder ----------
+  // ---------- Context Menu & Native Windows Shell Integration ----------
+
+  function clearShellMenuSession() {
+    shellMenuReqSeqRef.current += 1;
+    const prevSession = shellMenuSessionRef.current;
+    if (prevSession !== null) {
+      shellMenuSessionRef.current = null;
+      void backend.closeShellMenu(prevSession);
+    }
+    setShellMenuState(null);
+  }
+
+  async function handleOpenClassicShellMenu(targetEntries: FileEntry[]) {
+    if (targetEntries.length === 0) return;
+    // Release any open themed menu session first so STA thread is free
+    shellMenuReqSeqRef.current += 1;
+    const prevSession = shellMenuSessionRef.current;
+    if (prevSession !== null) {
+      shellMenuSessionRef.current = null;
+      await backend.closeShellMenu(prevSession);
+    }
+    setShellMenuState(null);
+    setContextMenu(null);
+
+    try {
+      const result = await backend.showClassicShellMenu(targetEntries);
+      if (result === "rename" && targetEntries.length === 1 && targetEntries[0].kind !== "note") {
+        setRenamingCardId(targetEntries[0].id);
+        return;
+      }
+      if (result === "invoked") {
+        window.setTimeout(() => void refreshDeskSnapshot(), 650);
+      } else if (result && result !== "cancelled" && result !== "rename") {
+        notify(result);
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Could not open Windows menu");
+    }
+  }
+
+  function handleInvokeShellItem(
+    sessionId: number,
+    item: ShellMenuItem,
+    primaryEntry: FileEntry,
+    canRenameInline: boolean
+  ) {
+    if (isShellRenameItem(item) && canRenameInline) {
+      // Let our inline F2 rename handle it cleanly and release the session
+      if (shellMenuSessionRef.current === sessionId) {
+        shellMenuSessionRef.current = null;
+        void backend.closeShellMenu(sessionId);
+      }
+      setRenamingCardId(primaryEntry.id);
+      return;
+    }
+
+    // Rust's invoke_shell_menu_item takes ownership of and frees the session
+    if (shellMenuSessionRef.current === sessionId) {
+      shellMenuSessionRef.current = null;
+    }
+
+    void backend
+      .invokeShellMenuItem(sessionId, item.id)
+      .then((msg) => {
+        if (msg) notify(msg);
+        // Shell extensions (7-Zip, OneDrive, Send to, etc.) may add/change files on Desktop
+        window.setTimeout(() => void refreshDeskSnapshot(), 650);
+      })
+      .catch((err) => {
+        notify(err instanceof Error ? err.message : "Windows command failed");
+      });
+  }
+
+  function openCardContextMenu(
+    e: ReactMouseEvent,
+    target:
+      | { kind: "loose-card"; cardId: string }
+      | { kind: "stack-member"; stackId: string; cardId: string },
+    targetEntries: FileEntry[]
+  ) {
+    e.preventDefault();
+    e.stopPropagation();
+
+    // Shift+Right-Click always opens the raw classic Win32 shell menu
+    if (e.shiftKey && targetEntries.length > 0) {
+      void handleOpenClassicShellMenu(targetEntries);
+      return;
+    }
+
+    // Release any previous COM session before opening the new menu
+    shellMenuReqSeqRef.current += 1;
+    const reqSeq = shellMenuReqSeqRef.current;
+    const prevSession = shellMenuSessionRef.current;
+    if (prevSession !== null) {
+      shellMenuSessionRef.current = null;
+      void backend.closeShellMenu(prevSession);
+    }
+
+    setContextMenu({ x: e.clientX, y: e.clientY, target });
+
+    const menuMode = settings.contextMenuMode ?? "unified";
+    const isSingleStickyNote =
+      targetEntries.length === 1 && targetEntries[0].kind === "note";
+
+    if (menuMode !== "unified" || targetEntries.length === 0 || isSingleStickyNote) {
+      setShellMenuState(null);
+      return;
+    }
+
+    setShellMenuState({
+      sessionId: null,
+      items: [],
+      loading: true,
+      error: null,
+    });
+
+    void backend
+      .queryShellMenu(targetEntries)
+      .then((snapshot) => {
+        if (shellMenuReqSeqRef.current !== reqSeq) {
+          // Menu closed or replaced while querying — free the stale session immediately
+          void backend.closeShellMenu(snapshot.sessionId);
+          return;
+        }
+        shellMenuSessionRef.current = snapshot.sessionId;
+        setShellMenuState({
+          sessionId: snapshot.sessionId,
+          items: snapshot.items,
+          loading: false,
+          error: null,
+        });
+      })
+      .catch((err) => {
+        if (shellMenuReqSeqRef.current !== reqSeq) return;
+        setShellMenuState({
+          sessionId: null,
+          items: [],
+          loading: false,
+          error: err instanceof Error ? err.message : "Could not load Windows options",
+        });
+      });
+  }
+
+  function buildShellRows(
+    items: ShellMenuItem[],
+    sessionId: number,
+    primaryEntry: FileEntry,
+    canRenameInline: boolean,
+    prefix = "sh"
+  ): ContextMenuRow[] {
+    return items.map((item, idx) => {
+      if (item.isSeparator) {
+        return { kind: "divider", id: `${prefix}-sep-${idx}-${item.id}` };
+      }
+      if (item.children.length > 0) {
+        return {
+          kind: "item",
+          id: `${prefix}-sub-${idx}-${item.id}`,
+          label: item.label,
+          iconDataUrl: item.iconDataUrl,
+          bold: item.isDefault,
+          disabled: item.disabled,
+          children: buildShellRows(
+            item.children,
+            sessionId,
+            primaryEntry,
+            canRenameInline,
+            `${prefix}-${idx}`
+          ),
+        };
+      }
+      return {
+        kind: "item",
+        id: `${prefix}-cmd-${idx}-${item.id}`,
+        label: item.label,
+        iconDataUrl: item.iconDataUrl,
+        bold: item.isDefault,
+        disabled: item.disabled,
+        onSelect: () =>
+          handleInvokeShellItem(sessionId, item, primaryEntry, canRenameInline),
+      };
+    });
+  }
+
+  function buildQuickActionBar(
+    primaryEntry: FileEntry,
+    targetEntries: FileEntry[],
+    hasMulti: boolean
+  ): ContextMenuQuickBar {
+    const countSuffix = targetEntries.length > 1 ? ` (${targetEntries.length})` : "";
+    return {
+      kind: "quickbar",
+      id: "quickbar",
+      actions: [
+        {
+          id: "qb-peek",
+          label: "Peek",
+          title: "Peek (Space)",
+          icon: <Eye size={15} />,
+          primary: true,
+          disabled: hasMulti,
+          onSelect: () => setPeekCardId(primaryEntry.id),
+        },
+        {
+          id: "qb-copy",
+          label: "Copy",
+          title: `Copy${countSuffix} (Ctrl+C)`,
+          icon: <Copy size={15} />,
+          onSelect: () => void handleCopyOrCutSelected(false, targetEntries),
+        },
+        {
+          id: "qb-cut",
+          label: "Cut",
+          title: `Cut${countSuffix} (Ctrl+X)`,
+          icon: <Scissors size={15} />,
+          onSelect: () => void handleCopyOrCutSelected(true, targetEntries),
+        },
+        {
+          id: "qb-rename",
+          label: "Rename",
+          title: "Rename (F2)",
+          icon: <Pencil size={15} />,
+          disabled: hasMulti || primaryEntry.kind === "note",
+          onSelect: () => setRenamingCardId(primaryEntry.id),
+        },
+        {
+          id: "qb-delete",
+          label: "Delete",
+          title: `Move${countSuffix} to Recycle Bin (Del)`,
+          icon: <Trash2 size={15} />,
+          danger: true,
+          onSelect: () => void handleTrashCards(targetEntries),
+        },
+      ],
+    };
+  }
+
+  function buildUnifiedShellSection(
+    primaryEntry: FileEntry,
+    hasMulti: boolean
+  ): ContextMenuRow[] {
+    const canRenameInline = !hasMulti && primaryEntry.kind !== "note";
+
+    if (shellMenuState?.loading) {
+      return [
+        {
+          kind: "item",
+          id: "shell-loading",
+          label: "Loading Windows options…",
+          muted: true,
+          disabled: true,
+        },
+      ];
+    }
+
+    if (shellMenuState && shellMenuState.sessionId !== null) {
+      const filtered = filterShellMenuItems(shellMenuState.items, true);
+      if (filtered.length > 0) {
+        return buildShellRows(
+          filtered,
+          shellMenuState.sessionId,
+          primaryEntry,
+          canRenameInline
+        );
+      }
+    }
+
+    // Graceful fallback if Shell returned nothing or errored
+    return [
+      {
+        kind: "item",
+        id: "fallback-open",
+        label:
+          primaryEntry.kind === "folder"
+            ? "Open in File Explorer"
+            : primaryEntry.kind === "note"
+              ? "Edit Note"
+              : "Open",
+        bold: true,
+        disabled: hasMulti,
+        onSelect: () => void handleOpenEntry(primaryEntry),
+      },
+      {
+        kind: "item",
+        id: "fallback-reveal",
+        label: "Show in File Explorer",
+        disabled: hasMulti,
+        onSelect: () => void handleRevealInExplorer(primaryEntry),
+      },
+    ];
+  }
 
   function buildContextMenuRows(menu: ContextMenuState): ContextMenuRow[] {
+    const useUnifiedShell = (settings.contextMenuMode ?? "unified") === "unified";
+
     if (menu.target.kind === "stack-member") {
       const { stackId, cardId } = menu.target;
       const entry = entryMap.get(cardId);
@@ -2727,9 +3069,54 @@ export function App() {
         getStackViewMode(stack) === "loose" &&
         isMemberStuckOut(memberObj);
 
-      const zRows: ContextMenuRow[] = inTab
+      const handleDetachMember = () => {
+        const vp = viewportRef.current;
+        const curDims = dimsRef.current;
+        if (targetEntries.length === 1) {
+          const member = stack.members.find((m) => m.cardId === cardId);
+          const stPx = normToStackPx(stack, vp, curDims);
+          const worldNorm = cardPxToNorm(
+            stPx.x + (member?.dx ?? 0) + curDims.width + 24,
+            stPx.y + (member?.dy ?? 0),
+            vp,
+            curDims.width,
+            curDims.height
+          );
+          commitMetadata((prev) => {
+            const res = detachStackMember(
+              prev,
+              stackId,
+              cardId,
+              worldNorm.x,
+              worldNorm.y,
+              vp,
+              curDims
+            );
+            if (res.dissolved) {
+              setFocusedStackId(null);
+              closeStackTab(stackId);
+            }
+            return res.metadata;
+          });
+          notify(`Removed "${entry.fileName}" from "${stack.label}"`);
+        } else {
+          const ids = targetEntries.map((t) => t.id);
+          commitMetadata((prev) => {
+            const res = detachStackMembers(prev, stackId, ids, vp, curDims);
+            if (res.dissolved) {
+              setFocusedStackId(null);
+              closeStackTab(stackId);
+            }
+            return res.metadata;
+          });
+          setSelectedMulti(new Set());
+          setSelectedCardId(null);
+          notify(`Removed ${ids.length} items from "${stack.label}"`);
+        }
+      };
+
+      const stackOrderRows: ContextMenuRow[] = inTab
         ? [
-            { kind: "divider", id: "d1" },
             {
               kind: "item",
               id: "z-front",
@@ -2742,7 +3129,6 @@ export function App() {
             },
           ]
         : [
-            { kind: "divider", id: "d1" },
             {
               kind: "item",
               id: "z-front",
@@ -2814,6 +3200,63 @@ export function App() {
             },
           ];
 
+      if (useUnifiedShell && !(targetEntries.length === 1 && entry.kind === "note")) {
+        return [
+          buildQuickActionBar(entry, targetEntries, hasMulti),
+          { kind: "divider", id: "d-after-qb" },
+          ...buildUnifiedShellSection(entry, hasMulti),
+          { kind: "divider", id: "d-desk-section" },
+          { kind: "section", id: "sec-desk", label: "Desk" },
+          {
+            kind: "item",
+            id: "detach",
+            label: `Remove${countSuffix} from "${stack.label}"`,
+            icon: <ArrowUpToLine size={14} />,
+            onSelect: handleDetachMember,
+          },
+          {
+            kind: "item",
+            id: "transfer-sub",
+            label: `Move / Copy${countSuffix} to Folder`,
+            icon: <FolderInput size={14} />,
+            children: [
+              {
+                kind: "item",
+                id: "move-to-folder-member",
+                label: `Move${countSuffix} to Folder…`,
+                onSelect: () => void handlePickFolderAndTransfer(targetEntries, "move"),
+              },
+              {
+                kind: "item",
+                id: "copy-to-folder-member",
+                label: `Copy${countSuffix} to Folder…`,
+                onSelect: () => void handlePickFolderAndTransfer(targetEntries, "copy"),
+              },
+            ],
+          },
+          {
+            kind: "item",
+            id: "stack-order-sub",
+            label: "Stack Order",
+            icon: <Layers size={14} />,
+            children: stackOrderRows,
+          },
+          {
+            kind: "item",
+            id: "classic-win-member",
+            label: "Classic Windows Menu…",
+            shortcut: "Shift+RClick",
+            icon: <Monitor size={14} />,
+            onSelect: () => void handleOpenClassicShellMenu(targetEntries),
+          },
+        ];
+      }
+
+      const zRows: ContextMenuRow[] = [
+        { kind: "divider", id: "d1" },
+        ...stackOrderRows,
+      ];
+
       return [
         {
           kind: "item",
@@ -2883,51 +3326,14 @@ export function App() {
           kind: "item",
           id: "detach",
           label: `Remove${countSuffix} from "${stack.label}"`,
-          onSelect: () => {
-            const vp = viewportRef.current;
-            const curDims = dimsRef.current;
-            if (targetEntries.length === 1) {
-              const member = stack.members.find((m) => m.cardId === cardId);
-              const stPx = normToStackPx(stack, vp, curDims);
-              const worldNorm = cardPxToNorm(
-                stPx.x + (member?.dx ?? 0) + curDims.width + 24,
-                stPx.y + (member?.dy ?? 0),
-                vp,
-                curDims.width,
-                curDims.height
-              );
-              commitMetadata((prev) => {
-                const res = detachStackMember(
-                  prev,
-                  stackId,
-                  cardId,
-                  worldNorm.x,
-                  worldNorm.y,
-                  vp,
-                  curDims
-                );
-                if (res.dissolved) {
-                  setFocusedStackId(null);
-                  closeStackTab(stackId);
-                }
-                return res.metadata;
-              });
-              notify(`Removed "${entry.fileName}" from "${stack.label}"`);
-            } else {
-              const ids = targetEntries.map((t) => t.id);
-              commitMetadata((prev) => {
-                const res = detachStackMembers(prev, stackId, ids, vp, curDims);
-                if (res.dissolved) {
-                  setFocusedStackId(null);
-                  closeStackTab(stackId);
-                }
-                return res.metadata;
-              });
-              setSelectedMulti(new Set());
-              setSelectedCardId(null);
-              notify(`Removed ${ids.length} items from "${stack.label}"`);
-            }
-          },
+          onSelect: handleDetachMember,
+        },
+        {
+          kind: "item",
+          id: "classic-win-member-desk",
+          label: "Classic Windows Menu…",
+          shortcut: "Shift+RClick",
+          onSelect: () => void handleOpenClassicShellMenu(targetEntries),
         },
         {
           kind: "item",
@@ -3156,6 +3562,145 @@ export function App() {
         : [entry];
       const countSuffix = targetEntries.length > 1 ? ` (${targetEntries.length})` : "";
 
+      const handleTuckToDrawer = () => {
+        const ids = canGroupMulti ? Array.from(selectedMulti) : [cardId];
+        commitMetadata((m) => sweepLooseToDrawer(m, ids).metadata);
+        setSelectedCardId(null);
+        setSelectedMulti(new Set());
+        notify(
+          ids.length === 1
+            ? `Tucked "${entry.fileName}" into Unsorted Drawer`
+            : `Tucked ${ids.length} items into Unsorted Drawer`
+        );
+      };
+
+      const layerAndPreviewRows: ContextMenuRow[] = [
+        {
+          kind: "item",
+          id: "toggle-preview",
+          label: layout.hidePreview ? "Show Preview" : "Hide Preview",
+          disabled: entry.kind === "folder",
+          onSelect: () => commitMetadata((m) => toggleLooseCardPreview(m, cardId)),
+        },
+        { kind: "divider", id: "d-layer-sub" },
+        {
+          kind: "item",
+          id: "z-front",
+          label: "Bring to Front",
+          shortcut: "Ctrl+]",
+          disabled: bounds.isFront,
+          onSelect: () =>
+            commitMetadata((m) =>
+              reorderDeskObjectZ(m, { kind: "card", id: cardId }, "front")
+            ),
+        },
+        {
+          kind: "item",
+          id: "z-fwd",
+          label: "Bring Forward",
+          shortcut: "]",
+          disabled: bounds.isFront,
+          onSelect: () =>
+            commitMetadata((m) =>
+              reorderDeskObjectZ(m, { kind: "card", id: cardId }, "forward")
+            ),
+        },
+        {
+          kind: "item",
+          id: "z-bwd",
+          label: "Send Backward",
+          shortcut: "[",
+          disabled: bounds.isBack,
+          onSelect: () =>
+            commitMetadata((m) =>
+              reorderDeskObjectZ(m, { kind: "card", id: cardId }, "backward")
+            ),
+        },
+        {
+          kind: "item",
+          id: "z-back",
+          label: "Send to Back",
+          shortcut: "Ctrl+[",
+          disabled: bounds.isBack,
+          onSelect: () =>
+            commitMetadata((m) =>
+              reorderDeskObjectZ(m, { kind: "card", id: cardId }, "back")
+            ),
+        },
+      ];
+
+      if (useUnifiedShell && !(targetEntries.length === 1 && entry.kind === "note")) {
+        const deskSectionRows: ContextMenuRow[] = [
+          { kind: "divider", id: "d-desk-section" },
+          { kind: "section", id: "sec-desk", label: "Desk" },
+        ];
+
+        if (canGroupMulti) {
+          deskSectionRows.push({
+            kind: "item",
+            id: "group-multi",
+            label: `Group Selected (${selectedMulti.size}) into Stack`,
+            shortcut: "G",
+            icon: <Layers size={14} />,
+            onSelect: handleGroupSelected,
+          });
+        }
+
+        deskSectionRows.push(
+          {
+            kind: "item",
+            id: "tuck-drawer",
+            label: canGroupMulti
+              ? `Move Selected (${selectedMulti.size}) to Drawer`
+              : "Move to Unsorted Drawer",
+            icon: <Inbox size={14} />,
+            onSelect: handleTuckToDrawer,
+          },
+          {
+            kind: "item",
+            id: "transfer-sub-card",
+            label: `Move / Copy${countSuffix} to Folder`,
+            icon: <FolderInput size={14} />,
+            children: [
+              {
+                kind: "item",
+                id: "move-folder-card",
+                label: `Move${countSuffix} to Folder…`,
+                onSelect: () => void handlePickFolderAndTransfer(targetEntries, "move"),
+              },
+              {
+                kind: "item",
+                id: "copy-folder-card",
+                label: `Copy${countSuffix} to Folder…`,
+                onSelect: () => void handlePickFolderAndTransfer(targetEntries, "copy"),
+              },
+            ],
+          },
+          {
+            kind: "item",
+            id: "layer-preview-sub",
+            label: "Layer & Preview",
+            icon: <Layers size={14} />,
+            children: layerAndPreviewRows,
+          },
+          {
+            kind: "item",
+            id: "classic-win-card",
+            label: "Classic Windows Menu…",
+            shortcut: "Shift+RClick",
+            icon: <Monitor size={14} />,
+            onSelect: () => void handleOpenClassicShellMenu(targetEntries),
+          }
+        );
+
+        return [
+          buildQuickActionBar(entry, targetEntries, canGroupMulti),
+          { kind: "divider", id: "d-after-qb" },
+          ...buildUnifiedShellSection(entry, canGroupMulti),
+          ...deskSectionRows,
+        ];
+      }
+
       return [
         {
           kind: "item",
@@ -3239,17 +3784,7 @@ export function App() {
             canGroupMulti
               ? `Move Selected (${selectedMulti.size}) to Drawer`
               : "Move to Unsorted Drawer",
-          onSelect: () => {
-            const ids = canGroupMulti ? Array.from(selectedMulti) : [cardId];
-            commitMetadata((m) => sweepLooseToDrawer(m, ids).metadata);
-            setSelectedCardId(null);
-            setSelectedMulti(new Set());
-            notify(
-              ids.length === 1
-                ? `Tucked "${entry.fileName}" into Unsorted Drawer`
-                : `Tucked ${ids.length} items into Unsorted Drawer`
-            );
-          },
+          onSelect: handleTuckToDrawer,
         },
         { kind: "divider", id: "d1" },
         {
@@ -3297,6 +3832,13 @@ export function App() {
             ),
         },
         { kind: "divider", id: "d2" },
+        {
+          kind: "item",
+          id: "classic-win-card-desk",
+          label: "Classic Windows Menu…",
+          shortcut: "Shift+RClick",
+          onSelect: () => void handleOpenClassicShellMenu(targetEntries),
+        },
         {
           kind: "item",
           id: "trash",
@@ -3708,6 +4250,7 @@ export function App() {
         onPointerDown={handleCanvasPointerDown}
         onContextMenu={(e: ReactMouseEvent<HTMLElement>) => {
           e.preventDefault();
+          clearShellMenuSession();
           setContextMenu({ x: e.clientX, y: e.clientY, target: { kind: "desk" } });
         }}
       >
@@ -3832,21 +4375,29 @@ export function App() {
                     void handleOpenEntry(entry);
                   }}
                   onContextMenu={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
+                    const useMulti =
+                      selectedMulti.size >= 2 && selectedMulti.has(member.cardId);
                     if (!selectedMulti.has(member.cardId)) {
                       setSelectedMulti(new Set());
                       setSelectedCardId(member.cardId);
                     }
-                    setContextMenu({
-                      x: e.clientX,
-                      y: e.clientY,
-                      target: {
+                    const targetEntries = useMulti
+                      ? Array.from(selectedMulti)
+                          .filter((id) =>
+                            activeStackTab.members.some((m) => m.cardId === id)
+                          )
+                          .map((id) => entryMap.get(id))
+                          .filter((item): item is FileEntry => Boolean(item))
+                      : [entry];
+                    openCardContextMenu(
+                      e,
+                      {
                         kind: "stack-member",
                         stackId: activeStackTab.id,
                         cardId: member.cardId,
                       },
-                    });
+                      targetEntries
+                    );
                   }}
                 />
               );
@@ -3980,6 +4531,7 @@ export function App() {
                   onStackContextMenu={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
+                    clearShellMenuSession();
                     setFocusedStackId(stack.id);
                     setContextMenu({
                       x: e.clientX,
@@ -3988,19 +4540,17 @@ export function App() {
                     });
                   }}
                   onMemberContextMenu={(e, entry) => {
-                    e.preventDefault();
-                    e.stopPropagation();
                     setFocusedStackId(stack.id);
                     setSelectedCardId(entry.id);
-                    setContextMenu({
-                      x: e.clientX,
-                      y: e.clientY,
-                      target: {
+                    openCardContextMenu(
+                      e,
+                      {
                         kind: "stack-member",
                         stackId: stack.id,
                         cardId: entry.id,
                       },
-                    });
+                      [entry]
+                    );
                   }}
                 />
               );
@@ -4040,18 +4590,23 @@ export function App() {
                     void handleOpenEntry(entry);
                   }}
                   onContextMenu={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
                     setFocusedStackId(null);
+                    const useMulti =
+                      selectedMulti.size >= 2 && selectedMulti.has(entry.id);
                     if (!selectedMulti.has(entry.id)) {
                       setSelectedMulti(new Set());
                       setSelectedCardId(entry.id);
                     }
-                    setContextMenu({
-                      x: e.clientX,
-                      y: e.clientY,
-                      target: { kind: "loose-card", cardId: entry.id },
-                    });
+                    const targetEntries = useMulti
+                      ? Array.from(selectedMulti)
+                          .map((id) => entryMap.get(id))
+                          .filter((item): item is FileEntry => Boolean(item))
+                      : [entry];
+                    openCardContextMenu(
+                      e,
+                      { kind: "loose-card", cardId: entry.id },
+                      targetEntries
+                    );
                   }}
                 />
               );
