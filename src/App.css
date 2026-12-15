@@ -1372,6 +1372,13 @@
   display: block;
 }
 
+.context-menu-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+}
+
 .context-menu-label {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1385,6 +1392,14 @@
 
 .context-menu-item.is-bold {
   font-weight: var(--weight-semibold);
+}
+
+.context-menu-item.is-subtle {
+  color: var(--muted);
+}
+
+.context-menu-item.is-subtle:hover:not(:disabled) {
+  color: var(--ink);
 }
 
 .context-menu-item.is-muted {

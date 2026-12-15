@@ -1,0 +1,2519 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Desktop by Teamremco — Right-Click Menu Decision Board</title>
+  <style>
+    :root {
+      --db-bg: var(--background, transparent);
+      --db-fg: var(--foreground, #1c1917);
+      --db-muted: var(--muted-foreground, #6b655e);
+      --db-card: var(--card, #ffffff);
+      --db-card-alt: var(--secondary, #f5f3ef);
+      --db-popover: var(--popover, #ffffff);
+      --db-border: var(--border, #e2ddd5);
+      --db-accent: var(--primary, #2e67c9);
+      --db-accent-fg: var(--primary-foreground, #ffffff);
+      --db-accent-soft: var(--accent-surface, rgba(46, 103, 201, 0.11));
+      --db-danger: var(--destructive, #c63b33);
+      --db-danger-soft: var(--destructive-surface, rgba(198, 59, 51, 0.11));
+      --db-warn: var(--warning, #b7791f);
+      --db-warn-soft: var(--warning-surface, rgba(183, 121, 31, 0.13));
+      --db-ok: var(--success, #237a52);
+      --db-code-bg: var(--code-background, #f3f1ec);
+      --db-radius: var(--radius, 10px);
+      --db-font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+      --db-mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --db-fg: var(--foreground, #f2efe9);
+        --db-muted: var(--muted-foreground, #a19a90);
+        --db-card: var(--card, #1d1c1a);
+        --db-card-alt: var(--secondary, #272522);
+        --db-popover: var(--popover, #22201d);
+        --db-border: var(--border, #35322d);
+        --db-accent: var(--primary, #6da1f5);
+        --db-accent-fg: var(--primary-foreground, #0f172a);
+        --db-accent-soft: var(--accent-surface, rgba(109, 161, 245, 0.16));
+        --db-danger: var(--destructive, #f06c64);
+        --db-danger-soft: var(--destructive-surface, rgba(240, 108, 100, 0.16));
+        --db-warn: var(--warning, #e3b352);
+        --db-warn-soft: var(--warning-surface, rgba(227, 179, 82, 0.16));
+        --db-ok: var(--success, #4cc38a);
+        --db-code-bg: var(--code-background, #161513);
+      }
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      color: var(--db-fg);
+      font-family: var(--db-font);
+      font-size: 13.5px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .board-root {
+      max-width: 960px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    /* Sticky Top Navigation & Status Bar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      background: var(--db-card);
+      border: 1px solid var(--db-border);
+      border-radius: var(--db-radius);
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);
+    }
+
+    .topbar-left {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .progress-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--db-card-alt);
+      border: 1px solid var(--db-border);
+      color: var(--db-fg);
+      white-space: nowrap;
+    }
+
+    .progress-pill.is-done {
+      background: var(--db-accent-soft);
+      border-color: var(--db-accent);
+      color: var(--db-accent);
+    }
+
+    .jump-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+
+    .jump-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--db-border);
+      background: transparent;
+      color: var(--db-muted);
+      font-size: 11.5px;
+      font-weight: 500;
+      text-decoration: none;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+    }
+
+    .jump-pill:hover {
+      background: var(--db-card-alt);
+      color: var(--db-fg);
+    }
+
+    .jump-pill.is-picked {
+      background: var(--db-accent-soft);
+      border-color: var(--db-accent);
+      color: var(--db-accent);
+      font-weight: 600;
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 11px;
+      border-radius: 7px;
+      border: 1px solid var(--db-border);
+      background: var(--db-card-alt);
+      color: var(--db-fg);
+      font-family: var(--db-font);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+    }
+
+    .btn:hover {
+      border-color: var(--db-accent);
+    }
+
+    .btn-primary {
+      background: var(--db-accent);
+      border-color: var(--db-accent);
+      color: var(--db-accent-fg);
+    }
+
+    .btn-primary:hover {
+      filter: brightness(1.06);
+    }
+
+    .btn-danger-ghost {
+      background: transparent;
+      color: var(--db-danger);
+      border-color: var(--db-border);
+    }
+
+    .btn-danger-ghost:hover {
+      background: var(--db-danger-soft);
+      border-color: var(--db-danger);
+    }
+
+    /* Interactive Sandbox Stage */
+    .stage-card {
+      background: var(--db-card);
+      border: 1px solid var(--db-border);
+      border-radius: var(--db-radius);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .stage-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .stage-title-group {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .stage-title {
+      font-size: 15px;
+      font-weight: 700;
+      margin: 0;
+      letter-spacing: -0.01em;
+    }
+
+    .stage-sub {
+      font-size: 12px;
+      color: var(--db-muted);
+      margin: 0;
+    }
+
+    .stage-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .seg-group {
+      display: inline-flex;
+      padding: 2px;
+      border-radius: 7px;
+      background: var(--db-card-alt);
+      border: 1px solid var(--db-border);
+    }
+
+    .seg-btn {
+      height: 24px;
+      padding: 0 9px;
+      border: none;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--db-muted);
+      font-family: var(--db-font);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .seg-btn.is-active {
+      background: var(--db-card);
+      color: var(--db-fg);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    }
+
+    .stage-viewport {
+      position: relative;
+      min-height: 330px;
+      border-radius: 9px;
+      border: 1px solid var(--db-border);
+      padding: 18px 16px 22px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 20px;
+      overflow: visible;
+      transition: background 180ms ease;
+    }
+
+    .stage-viewport.desk-light {
+      background-color: #f3efe7;
+      background-image: radial-gradient(#d5cec2 1px, transparent 1px);
+      background-size: 18px 18px;
+      --m-surface: #fdfcf9;
+      --m-surface-hover: #efeae0;
+      --m-border: #dfd8cb;
+      --m-ink: #1f1c18;
+      --m-muted: #766e63;
+      --m-accent: #2f66c4;
+      --m-accent-soft: rgba(47, 102, 196, 0.12);
+      --m-amber: #a86418;
+      --m-amber-soft: rgba(168, 100, 24, 0.13);
+      --m-danger: #c13b33;
+      --m-danger-soft: rgba(193, 59, 51, 0.12);
+      --m-shadow: 0 12px 32px rgba(25, 20, 12, 0.14), 0 2px 6px rgba(25, 20, 12, 0.08);
+      --m-chip-bg: #ebe6dc;
+    }
+
+    .stage-viewport.desk-dark {
+      background-color: #181715;
+      background-image: radial-gradient(#2e2c28 1px, transparent 1px);
+      background-size: 18px 18px;
+      --m-surface: #23211e;
+      --m-surface-hover: #2f2c28;
+      --m-border: #3a3630;
+      --m-ink: #f3efe8;
+      --m-muted: #9e968a;
+      --m-accent: #6da1f5;
+      --m-accent-soft: rgba(109, 161, 245, 0.16);
+      --m-amber: #e2a74a;
+      --m-amber-soft: rgba(226, 167, 74, 0.16);
+      --m-danger: #f06c64;
+      --m-danger-soft: rgba(240, 108, 100, 0.16);
+      --m-shadow: 0 14px 36px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.3);
+      --m-chip-bg: #2e2b27;
+    }
+
+    .stage-status-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11.5px;
+      color: var(--db-muted);
+    }
+
+    .stage-status-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .live-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: var(--db-card-alt);
+      border: 1px solid var(--db-border);
+      font-size: 11px;
+      color: var(--db-muted);
+    }
+
+    .live-badge strong {
+      color: var(--db-fg);
+      font-weight: 600;
+    }
+
+    .live-badge.is-decided {
+      border-color: var(--db-accent);
+      background: var(--db-accent-soft);
+      color: var(--db-accent);
+    }
+
+    .live-badge.is-decided strong {
+      color: var(--db-accent);
+    }
+
+    .stage-toast {
+      position: absolute;
+      bottom: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: var(--m-ink);
+      color: var(--m-surface);
+      font-size: 11.5px;
+      font-weight: 600;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 150ms ease;
+      white-space: nowrap;
+      z-index: 30;
+    }
+
+    .stage-toast.is-visible {
+      opacity: 1;
+    }
+
+    /* Simulated Desk Target Card / Stack */
+    .sim-target {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      margin-top: 8px;
+      flex-shrink: 0;
+    }
+
+    .sim-focus-bar {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 8px;
+      border-radius: 8px;
+      background: var(--m-surface);
+      border: 1px solid var(--m-border);
+      box-shadow: 0 3px 10px rgba(0,0,0,0.08);
+      font-size: 11px;
+      color: var(--m-ink);
+      margin-bottom: 4px;
+    }
+
+    .sim-focus-pill {
+      display: inline-flex;
+      background: var(--m-chip-bg);
+      padding: 2px;
+      border-radius: 5px;
+      gap: 2px;
+      font-size: 10.5px;
+      color: var(--m-muted);
+    }
+
+    .sim-focus-pill span.on {
+      background: var(--m-surface);
+      color: var(--m-accent);
+      font-weight: 600;
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+
+    .sim-focus-pill span {
+      padding: 1px 5px;
+    }
+
+    .sim-card {
+      width: 104px;
+      border-radius: 10px;
+      background: var(--m-surface);
+      border: 1.5px solid var(--m-accent);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+      overflow: hidden;
+    }
+
+    .sim-card-preview {
+      height: 68px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--m-chip-bg);
+      color: var(--m-accent);
+    }
+
+    .sim-card-label {
+      padding: 6px 8px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--m-ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      text-align: center;
+    }
+
+    .sim-stack-header {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 8px;
+      border-radius: 7px;
+      background: var(--m-surface);
+      border: 1px solid var(--m-accent);
+      color: var(--m-ink);
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    .sim-stack-bar {
+      width: 3px;
+      height: 12px;
+      border-radius: 2px;
+      background: var(--m-accent);
+    }
+
+    .sim-caption {
+      font-size: 11px;
+      color: var(--m-muted);
+    }
+
+    /* Interactive Menu Widget (Live Stage) */
+    .menu-column {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 6px;
+    }
+
+    .menu-col-tag {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--m-muted);
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: var(--m-surface);
+      border: 1px solid var(--m-border);
+    }
+
+    .desk-menu {
+      position: relative;
+      width: 256px;
+      padding: 5px;
+      border-radius: 10px;
+      background: var(--m-surface);
+      border: 1px solid var(--m-border);
+      box-shadow: var(--m-shadow);
+      color: var(--m-ink);
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      font-family: var(--db-font);
+    }
+
+    .desk-menu.is-before {
+      width: 244px;
+      opacity: 0.92;
+    }
+
+    .desk-menu.is-palette {
+      width: 274px;
+      padding: 8px;
+      gap: 6px;
+    }
+
+    .dm-quickbar {
+      display: grid;
+      gap: 3px;
+      padding: 2px;
+    }
+
+    .dm-quickbar.cols-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    .dm-quickbar.cols-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+
+    .dm-qbtn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      padding: 5px 2px;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--m-ink);
+      cursor: pointer;
+      font-family: var(--db-font);
+      transition: background 100ms ease;
+    }
+
+    .dm-qbtn:hover { background: var(--m-surface-hover); }
+    .dm-qbtn.is-primary { background: var(--m-accent-soft); color: var(--m-accent); }
+    .dm-qbtn.is-danger { color: var(--m-danger); }
+    .dm-qbtn span.ql { font-size: 10px; font-weight: 600; line-height: 1.1; white-space: nowrap; }
+
+    .dm-divider {
+      height: 1px;
+      background: var(--m-border);
+      margin: 4px 4px;
+    }
+
+    .dm-section {
+      padding: 4px 8px 2px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--m-muted);
+    }
+
+    .dm-inline-seg {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 2px;
+      margin: 3px 4px 4px;
+      padding: 2px;
+      border-radius: 7px;
+      background: var(--m-chip-bg);
+    }
+
+    .dm-inline-seg button {
+      height: 24px;
+      border: none;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--m-muted);
+      font-family: var(--db-font);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .dm-inline-seg button.is-active {
+      background: var(--m-surface);
+      color: var(--m-accent);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+    }
+
+    .dm-palette-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 4px;
+    }
+
+    .dm-tile {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 7px 8px;
+      border-radius: 7px;
+      border: 1px solid var(--m-border);
+      background: var(--m-chip-bg);
+      color: var(--m-ink);
+      font-family: var(--db-font);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: left;
+    }
+
+    .dm-tile:hover {
+      border-color: var(--m-accent);
+      background: var(--m-accent-soft);
+    }
+
+    .dm-row-wrap {
+      position: relative;
+    }
+
+    .dm-row {
+      width: 100%;
+      min-height: 28px;
+      padding: 0 8px;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--m-ink);
+      font-family: var(--db-font);
+      font-size: 12.5px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      cursor: pointer;
+      text-align: left;
+      transition: background 100ms ease;
+    }
+
+    .dm-row:hover,
+    .dm-row.is-open {
+      background: var(--m-surface-hover);
+    }
+
+    .dm-row.is-bold { font-weight: 600; }
+    .dm-row.is-danger { color: var(--m-danger); }
+    .dm-row.is-subtle { color: var(--m-muted); font-size: 12px; }
+
+    .dm-row-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .dm-row-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .dm-ico {
+      width: 16px;
+      height: 16px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--m-muted);
+      flex-shrink: 0;
+    }
+
+    .dm-ico.is-badge {
+      width: 20px;
+      height: 20px;
+      border-radius: 5px;
+      background: var(--m-chip-bg);
+      color: var(--m-ink);
+    }
+
+    .dm-ico.is-badge.tone-blue { background: var(--m-accent-soft); color: var(--m-accent); }
+    .dm-ico.is-badge.tone-amber { background: var(--m-amber-soft); color: var(--m-amber); }
+    .dm-ico.is-badge.tone-red { background: var(--m-danger-soft); color: var(--m-danger); }
+
+    .dm-kbd {
+      font-family: var(--db-mono);
+      font-size: 10.5px;
+      color: var(--m-muted);
+      flex-shrink: 0;
+    }
+
+    .dm-submenu {
+      position: absolute;
+      left: calc(100% + 4px);
+      top: -4px;
+      width: 214px;
+      padding: 5px;
+      border-radius: 9px;
+      background: var(--m-surface);
+      border: 1px solid var(--m-border);
+      box-shadow: var(--m-shadow);
+      z-index: 25;
+      display: none;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .dm-row-wrap.is-sub-open > .dm-submenu {
+      display: flex;
+    }
+
+    .dm-submenu.flip-left {
+      left: auto;
+      right: calc(100% + 4px);
+    }
+
+    @media (max-width: 640px) {
+      .dm-submenu {
+        position: static;
+        width: 100%;
+        margin: 3px 0 4px 12px;
+        box-shadow: none;
+        border-left: 2px solid var(--m-accent);
+        border-radius: 0 7px 7px 0;
+      }
+    }
+
+    .cab-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+
+    /* Decision Cards */
+    .decision-card {
+      background: var(--db-card);
+      border: 1px solid var(--db-border);
+      border-radius: var(--db-radius);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      scroll-margin-top: 64px;
+    }
+
+    .decision-card.is-decided {
+      border-color: var(--db-accent);
+    }
+
+    .dc-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px 12px;
+    }
+
+    .dc-head > div:first-child {
+      flex: 1 1 260px;
+      min-width: 0;
+    }
+
+    .dc-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      background: var(--db-card-alt);
+      border: 1px solid var(--db-border);
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--db-muted);
+      margin-right: 6px;
+      flex-shrink: 0;
+    }
+
+    .decision-card.is-decided .dc-num {
+      background: var(--db-accent);
+      border-color: var(--db-accent);
+      color: var(--db-accent-fg);
+    }
+
+    .dc-title-row {
+      display: flex;
+      align-items: center;
+    }
+
+    .dc-title {
+      margin: 0;
+      font-size: 14.5px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .dc-desc {
+      margin: 4px 0 0;
+      font-size: 12.5px;
+      color: var(--db-muted);
+    }
+
+    .dc-state-tag {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--db-card-alt);
+      color: var(--db-muted);
+      border: 1px solid var(--db-border);
+      white-space: nowrap;
+    }
+
+    .dc-state-tag.is-picked {
+      background: var(--db-accent-soft);
+      border-color: var(--db-accent);
+      color: var(--db-accent);
+    }
+
+    .dc-state-tag.is-none {
+      background: var(--db-warn-soft);
+      border-color: var(--db-warn);
+      color: var(--db-warn);
+    }
+
+    .options-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    @media (max-width: 680px) {
+      .options-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .opt-card {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 12px;
+      border-radius: 9px;
+      border: 1.5px solid var(--db-border);
+      background: var(--db-card-alt);
+      color: var(--db-fg);
+      text-align: left;
+      cursor: pointer;
+      font-family: var(--db-font);
+      transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease;
+    }
+
+    .opt-card:hover {
+      border-color: var(--db-accent);
+    }
+
+    .opt-card.is-selected {
+      border-color: var(--db-accent);
+      background: var(--db-accent-soft);
+      box-shadow: 0 0 0 1px var(--db-accent);
+    }
+
+    .opt-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .opt-key {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: var(--db-muted);
+    }
+
+    .opt-card.is-selected .opt-key {
+      color: var(--db-accent);
+    }
+
+    .rec-badge {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: var(--db-accent-soft);
+      color: var(--db-accent);
+      border: 1px solid var(--db-accent);
+    }
+
+    .opt-name {
+      font-size: 13px;
+      font-weight: 700;
+      margin: 0;
+      line-height: 1.3;
+    }
+
+    .opt-summary {
+      font-size: 12px;
+      color: var(--db-muted);
+      margin: 0;
+      line-height: 1.4;
+    }
+
+    /* Mini Visual Wireframes inside Option Cards */
+    .mini-wire {
+      margin-top: auto;
+      padding: 8px;
+      border-radius: 7px;
+      background: var(--db-card);
+      border: 1px solid var(--db-border);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 10.5px;
+      color: var(--db-fg);
+    }
+
+    .mw-bar {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 3px;
+    }
+
+    .mw-bar.cols-6 {
+      grid-template-columns: repeat(6, 1fr);
+    }
+
+    .mw-chip {
+      height: 18px;
+      border-radius: 4px;
+      background: var(--db-card-alt);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--db-muted);
+    }
+
+    .mw-chip.hi {
+      background: var(--db-accent-soft);
+      color: var(--db-accent);
+    }
+
+    .mw-chip.red {
+      background: var(--db-danger-soft);
+      color: var(--db-danger);
+    }
+
+    .mw-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 2px 4px;
+      border-radius: 4px;
+      color: var(--db-fg);
+    }
+
+    .mw-row.muted {
+      color: var(--db-muted);
+    }
+
+    .mw-row-l {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+    }
+
+    .mw-sec {
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--db-muted);
+      padding: 2px 4px 0;
+    }
+
+    .mw-seg {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 2px;
+      padding: 2px;
+      border-radius: 5px;
+      background: var(--db-card-alt);
+      text-align: center;
+      font-size: 9.5px;
+      font-weight: 600;
+      color: var(--db-muted);
+    }
+
+    .mw-seg span.on {
+      background: var(--db-card);
+      color: var(--db-accent);
+      border-radius: 3px;
+      padding: 1px 0;
+    }
+
+    .mw-tiles {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 3px;
+    }
+
+    .mw-tile {
+      padding: 4px 5px;
+      border-radius: 4px;
+      background: var(--db-card-alt);
+      font-size: 10px;
+      font-weight: 600;
+    }
+
+    .mw-div {
+      height: 1px;
+      background: var(--db-border);
+      margin: 2px 0;
+    }
+
+    .mw-badge {
+      width: 14px;
+      height: 14px;
+      border-radius: 3px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .mw-badge.blue { background: var(--db-accent-soft); color: var(--db-accent); }
+    .mw-badge.amber { background: var(--db-warn-soft); color: var(--db-warn); }
+    .mw-badge.red { background: var(--db-danger-soft); color: var(--db-danger); }
+
+    .opt-meta {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--db-muted);
+      padding-top: 2px;
+    }
+
+    /* Secondary Controls: Blend / None + Comment */
+    .dc-footer {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .alt-btn {
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 6px;
+      border: 1px solid var(--db-border);
+      background: transparent;
+      color: var(--db-muted);
+      font-family: var(--db-font);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .alt-btn:hover {
+      background: var(--db-card-alt);
+      color: var(--db-fg);
+    }
+
+    .alt-btn.is-active {
+      background: var(--db-accent-soft);
+      border-color: var(--db-accent);
+      color: var(--db-accent);
+    }
+
+    .alt-btn.is-warn.is-active {
+      background: var(--db-warn-soft);
+      border-color: var(--db-warn);
+      color: var(--db-warn);
+    }
+
+    .blend-box {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 7px;
+      background: var(--db-accent-soft);
+      border: 1px solid var(--db-accent);
+      font-size: 12px;
+    }
+
+    .blend-box label {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .note-input {
+      flex: 1 1 220px;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 7px;
+      border: 1px solid var(--db-border);
+      background: var(--db-card-alt);
+      color: var(--db-fg);
+      font-family: var(--db-font);
+      font-size: 12px;
+    }
+
+    .note-input:focus,
+    .overall-textarea:focus {
+      outline: 2px solid var(--db-accent);
+      outline-offset: -1px;
+    }
+
+    /* Overall Summary & Export Footer */
+    .export-card {
+      background: var(--db-card);
+      border: 1px solid var(--db-border);
+      border-radius: var(--db-radius);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .overall-textarea {
+      width: 100%;
+      min-height: 64px;
+      padding: 9px 11px;
+      border-radius: 7px;
+      border: 1px solid var(--db-border);
+      background: var(--db-card-alt);
+      color: var(--db-fg);
+      font-family: var(--db-font);
+      font-size: 12.5px;
+      resize: vertical;
+    }
+
+    .export-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .export-buttons {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .export-hint {
+      font-size: 12px;
+      color: var(--db-muted);
+      margin: 0;
+    }
+
+    .copy-feedback {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--db-ok);
+    }
+
+    .json-details {
+      border: 1px solid var(--db-border);
+      border-radius: 8px;
+      background: var(--db-code-bg);
+      padding: 8px 10px;
+    }
+
+    .json-details summary {
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--db-muted);
+      user-select: none;
+    }
+
+    .json-pre {
+      margin: 8px 0 0;
+      padding: 10px;
+      border-radius: 6px;
+      background: var(--db-card);
+      border: 1px solid var(--db-border);
+      font-family: var(--db-mono);
+      font-size: 11px;
+      line-height: 1.45;
+      overflow-x: auto;
+      max-height: 280px;
+      color: var(--db-fg);
+      white-space: pre;
+    }
+  </style>
+</head>
+<body>
+  <div class="board-root" id="boardRoot">
+    <!-- Sticky Top Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="progress-pill" id="progressPill">0 / 5 decided</span>
+        <nav class="jump-pills" id="jumpPills" aria-label="Decision sections"></nav>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" class="btn btn-primary" id="topCopyBtn">Copy JSON</button>
+        <button type="button" class="btn" id="topDownloadBtn">Download JSON</button>
+      </div>
+    </header>
+
+    <!-- Live Interactive Sandbox Stage -->
+    <section class="stage-card" aria-label="Live interactive menu preview">
+      <div class="stage-header">
+        <div class="stage-title-group">
+          <h2 class="stage-title">Live Desk Right-Click Sandbox</h2>
+          <p class="stage-sub">Click or hover submenu rows inside the menu. Picking options below updates this menu live.</p>
+        </div>
+        <div class="stage-controls">
+          <div class="seg-group" role="group" aria-label="Menu target">
+            <button type="button" class="seg-btn is-active" data-target="stack">Stack Menu</button>
+            <button type="button" class="seg-btn" data-target="card">File Card Menu</button>
+          </div>
+          <div class="seg-group" role="group" aria-label="Compare before">
+            <button type="button" class="seg-btn is-active" data-compare="live">Redesigned</button>
+            <button type="button" class="seg-btn" data-compare="side">Before vs. New</button>
+          </div>
+          <div class="seg-group" role="group" aria-label="Desk theme">
+            <button type="button" class="seg-btn is-active" data-desk="light">Light Desk</button>
+            <button type="button" class="seg-btn" data-desk="dark">Dark Desk</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="stage-viewport desk-light" id="stageViewport"></div>
+
+      <div class="stage-status-strip">
+        <div class="stage-status-badges" id="stageStatusBadges"></div>
+        <span id="rowCountMeta"></span>
+      </div>
+    </section>
+
+    <!-- Decision Cards Container -->
+    <div id="decisionsContainer" style="display:flex;flex-direction:column;gap:14px;"></div>
+
+    <!-- Overall Notes & Export Footer -->
+    <section class="export-card">
+      <div>
+        <h3 class="dc-title" style="margin-bottom:4px;">Overall Notes &amp; Export</h3>
+        <p class="export-hint">Optional — skip if your per-item picks already say everything. When ready, copy the JSON and paste it in chat, or share the downloaded file.</p>
+      </div>
+
+      <textarea
+        id="overallNotes"
+        class="overall-textarea"
+        placeholder="Any general direction, missing actions, or shortcuts you want to keep/cut..."
+      ></textarea>
+
+      <div class="export-bar">
+        <div class="export-buttons">
+          <button type="button" class="btn btn-primary" id="bottomCopyBtn">Copy JSON</button>
+          <button type="button" class="btn" id="bottomDownloadBtn">Download JSON</button>
+          <button type="button" class="btn btn-danger-ghost" id="resetBtn">Reset Draft</button>
+          <span class="copy-feedback" id="copyFeedback" role="status" aria-live="polite"></span>
+        </div>
+      </div>
+
+      <details class="json-details" id="jsonDetails">
+        <summary>Live JSON Preview</summary>
+        <pre class="json-pre" id="jsonPreview"></pre>
+      </details>
+    </section>
+  </div>
+
+  <script>
+    (function () {
+      const STORAGE_KEY = "decision-board:windows-desktop:v1.5-context-menu";
+      const PROJECT = "windows-desktop";
+      const ROUND = "v1.5-context-menu";
+      const SOURCE_COMMIT = "011e047";
+
+      // Inline SVG icon helper (zero Unicode emoji/tofu risk)
+      function ico(name, size) {
+        const s = size || 14;
+        const p = {
+          eye: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/>',
+          copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+          cut: '<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M20 4 8.2 15.8M14.5 14.5 20 20M8.2 8.2 12 12"/>',
+          pencil: '<path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
+          trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
+          tab: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 4v5"/>',
+          layers: '<path d="m12 3 9 4.5-9 4.5-9-4.5L12 3Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/>',
+          folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
+          inbox: '<path d="M4 4h16l2 9v5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-5l2-9Z"/><path d="M2 13h6l2 3h4l2-3h6"/>',
+          clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+          eyeOff: '<path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.2M6.1 6.1A17 17 0 0 0 2 12s3.5 7 10 7a10 10 0 0 0 4-.8"/>',
+          ungroup: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><path d="M14 5h4a1 1 0 0 1 1 1v4M10 19H6a1 1 0 0 1-1-1v-4"/>',
+          open: '<path d="M14 4h6v6M10 14 20 4M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/>',
+          win: '<rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/>',
+          chev: '<path d="m9 6 6 6-6 6"/>',
+          cycle: '<path d="M4 12a8 8 0 0 1 14-5l2 2M20 12a8 8 0 0 1-14 5l-2-2"/>',
+          list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
+          file: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6"/>',
+          check: '<path d="m5 12 4.5 4.5L19 7"/>'
+        };
+        return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (p[name] || '') + '</svg>';
+      }
+
+      const DECISIONS = [
+        {
+          id: "menu-structure",
+          shortTitle: "1. Structure",
+          title: "Overall Desk Menu Structure",
+          desc: "How should actions be grouped so your eye finds what you want in under a second instead of scanning 18+ flat rows?",
+          recommended: "A",
+          options: {
+            A: {
+              label: "Quick Bar + Grouped Flyouts",
+              summary: "5-icon quick strip at top, 4-5 common actions below, and rare/multi-step items tucked into tidy submenus.",
+              meta: "Shortest menu (~7-8 rows)",
+              wire: function () {
+                return (
+                  '<div class="mw-bar">' +
+                    '<div class="mw-chip hi">' + ico("eye", 11) + '</div>' +
+                    '<div class="mw-chip">' + ico("copy", 11) + '</div>' +
+                    '<div class="mw-chip">' + ico("cut", 11) + '</div>' +
+                    '<div class="mw-chip">' + ico("pencil", 11) + '</div>' +
+                    '<div class="mw-chip red">' + ico("trash", 11) + '</div>' +
+                  '</div>' +
+                  '<div class="mw-div"></div>' +
+                  '<div class="mw-row"><span class="mw-row-l">' + ico("open", 11) + 'Open</span></div>' +
+                  '<div class="mw-row"><span class="mw-row-l">' + ico("folder", 11) + 'Move to...</span>' + ico("chev", 10) + '</div>' +
+                  '<div class="mw-row"><span class="mw-row-l">' + ico("layers", 11) + 'Layer Order</span>' + ico("chev", 10) + '</div>'
+                );
+              }
+            },
+            B: {
+              label: "Quick Bar + Labeled Micro-Sections",
+              summary: "Top quick strip plus crisp uppercase section headers (ACTIONS, ORGANIZE) keeping common items 1 click deep with minimal submenus.",
+              meta: "Medium height (~10 rows)",
+              wire: function () {
+                return (
+                  '<div class="mw-bar">' +
+                    '<div class="mw-chip hi">' + ico("eye", 11) + '</div>' +
+                    '<div class="mw-chip">' + ico("copy", 11) + '</div>' +
+                    '<div class="mw-chip">' + ico("cut", 11) + '</div>' +
+                    '<div class="mw-chip">' + ico("pencil", 11) + '</div>' +
+                    '<div class="mw-chip red">' + ico("trash", 11) + '</div>' +
+                  '</div>' +
+                  '<div class="mw-sec">Organize</div>' +
+                  '<div class="mw-row"><span class="mw-row-l">' + ico("inbox", 11) + 'Unsorted Drawer</span></div>' +
+                  '<div class="mw-row"><span class="mw-row-l">' + ico("folder", 11) + 'Move to Folder...</span></div>' +
+                  '<div class="mw-sec">Arrange</div>' +
+                  '<div class="mw-row muted"><span class="mw-row-l">' + ico("layers", 11) + 'Layer Order</span>' + ico("chev", 10) + '</div>'
+                );
+              }
+            },
+            C: {
+              label: "Tactile Action Palette (Tiles + List)",
+              summary: "Floating workbench card with quick icon bar, 2-up action tiles for top Desk tasks, and a short 3-row footer.",
+              meta: "Most visual / spatial feel",
+              wire: function () {
+                return (
+                  '<div class="mw-bar">' +
+                    '<div class="mw-chip hi">' + ico("tab", 11) + '</div>' +
+                    '<div class="mw-chip">' + ico("copy", 11) + '</div>' +
+                    '<div class="mw-chip">' + ico("cut", 11) + '</div>' +
+                    '<div class="mw-chip">' + ico("pencil", 11) + '</div>' +
+                    '<div class="mw-chip red">' + ico("ungroup", 11) + '</div>' +
+                  '</div>' +
+                  '<div class="mw-tiles">' +
+                    '<div class="mw-tile">Browse (2)</div>' +
+                    '<div class="mw-tile">Snooze...</div>' +
+                  '</div>' +
+                  '<div class="mw-row"><span class="mw-row-l">' + ico("folder", 11) + 'Move Stack...</span>' + ico("chev", 10) + '</div>'
+                );
+              }
+            }
+          }
+        },
+        {
+          id: "stack-controls",
+          shortTitle: "2. Stack Menu",
+          title: "Stack Menu Cleanup (De-duplicating the 19-Row Menu)",
+          desc: "Right now Stack right-click lists 3 View modes, 4 Z-order rows, and 3 Move rows—even though the floating Focus Bar sits right above it.",
+          recommended: "A",
+          options: {
+            A: {
+              label: "Inline View Pill + Folded Submenus",
+              summary: "Replace 3 View rows with one inline [Stacked | Loose | Fanned] bar; fold Z-order and Move destinations into submenus.",
+              meta: "19 rows -> ~8 rows",
+              wire: function () {
+                return (
+                  '<div class="mw-seg"><span class="on">Stacked</span><span>Loose</span><span>Fanned</span></div>' +
+                  '<div class="mw-row"><span class="mw-row-l">' + ico("list", 11) + 'Browse Cards (2)</span></div>' +
+                  '<div class="mw-row"><span class="mw-row-l">' + ico("clock", 11) + 'Snooze Stack...</span></div>' +
+                  '<div class="mw-row"><span class="mw-row-l">' + ico("layers", 11) + 'Arrange Layer</span>' + ico("chev", 10) + '</div>'
+                );
+              }
+            },
+            B: {
+              label: "Remove Focus-Bar Duplicates",
+              summary: "Leave View Mode, Color, Snooze, Hide, and Ungroup in the Focus Bar; keep right-click strictly for cards, files, and layer order.",
+              meta: "Ultra-lean (~6 rows)",
+              wire: function () {
+                return (
+                  '<div class="mw-row"><span class="mw-row-l">' + ico("list", 11) + 'Browse Cards (2)</span></div>' +
+                  '<div class="mw-row"><span class="mw-row-l">' + ico("cycle", 11) + 'Cycle Top Card</span></div>' +
+                  '<div class="mw-row"><span class="mw-row-l">' + ico("folder", 11) + 'Move Stack...</span>' + ico("chev", 10) + '</div>' +
+                  '<div class="mw-row"><span class="mw-row-l">' + ico("layers", 11) + 'Arrange Layer</span>' + ico("chev", 10) + '</div>'
+                );
+              }
+            },
+            C: {
+              label: "Keep All, Group into 2 Submenus",
+              summary: "Every Stack action stays reachable even without focusing first, folded cleanly into Appearance > and Arrange > submenus.",
+              meta: "Nothing removed (~7 rows)",
+              wire: function () {
+                return (
+                  '<div class="mw-row"><span class="mw-row-l">' + ico("list", 11) + 'Browse Cards (2)</span></div>' +
+                  '<div class="mw-row"><span class="mw-row-l">' + ico("eyeOff", 11) + 'Appearance &amp; View</span>' + ico("chev", 10) + '</div>' +
+                  '<div class="mw-row"><span class="mw-row-l">' + ico("layers", 11) + 'Arrange Layer</span>' + ico("chev", 10) + '</div>' +
+                  '<div class="mw-row"><span class="mw-row-l">' + ico("folder", 11) + 'Move Stack...</span>' + ico("chev", 10) + '</div>'
+                );
+              }
+            }
+          }
+        },
+        {
+          id: "filing-actions",
+          shortTitle: "3. Filing",
+          title: "Move, Copy & Filing Cabinet Actions",
+          desc: "How should we organize Drawer, Pinned Cabinets, Move to Folder, Copy to Folder, and Stack Subfolder?",
+          recommended: "A",
+          options: {
+            A: {
+              label: "Unified 'Move / File to >' Flyout (with Cabinets)",
+              summary: "One clean row opens your Pinned Cabinets (1-click move), Unsorted Drawer, Choose Folder..., and Copy to Folder...",
+              meta: "1 top row, instant cabinets",
+              wire: function () {
+                return (
+                  '<div class="mw-row"><span class="mw-row-l">' + ico("folder", 11) + 'Move / File to...</span>' + ico("chev", 10) + '</div>' +
+                  '<div class="mw-div"></div>' +
+                  '<div class="mw-row muted"><span class="mw-row-l"><span class="cab-dot" style="background:#2f66c4"></span>Work Projects</span></div>' +
+                  '<div class="mw-row muted"><span class="mw-row-l"><span class="cab-dot" style="background:#2d8a5b"></span>Taxes 2026</span></div>' +
+                  '<div class="mw-row muted"><span class="mw-row-l">' + ico("inbox", 11) + 'Unsorted Drawer</span></div>'
+                );
+              }
+            },
+            B: {
+              label: "Top-Level Drawer + 'Send to Folder >'",
+              summary: "Keep Unsorted Drawer as a 1-click top row to sweep clutter fast; tuck Cabinets, Choose Folder, and Copy into Send to >.",
+              meta: "2 top rows, 1-click sweep",
+              wire: function () {
+                return (
+                  '<div class="mw-row"><span class="mw-row-l">' + ico("inbox", 11) + 'Move to Drawer</span></div>' +
+                  '<div class="mw-row"><span class="mw-row-l">' + ico("folder", 11) + 'Send to Folder...</span>' + ico("chev", 10) + '</div>'
+                );
+              }
+            },
+            C: {
+              label: "Flat Short Labels (No Filing Submenu)",
+              summary: "Keep Drawer, Move to Folder..., and Copy to Folder... directly visible with crisp short labels and icons.",
+              meta: "3 top rows, zero hover",
+              wire: function () {
+                return (
+                  '<div class="mw-row"><span class="mw-row-l">' + ico("inbox", 11) + 'Unsorted Drawer</span></div>' +
+                  '<div class="mw-row"><span class="mw-row-l">' + ico("folder", 11) + 'Move to Folder...</span></div>' +
+                  '<div class="mw-row"><span class="mw-row-l">' + ico("copy", 11) + 'Copy to Folder...</span></div>'
+                );
+              }
+            }
+          }
+        },
+        {
+          id: "windows-shell-access",
+          shortTitle: "4. Windows",
+          title: "Opening the Standard Windows Right-Click Menu",
+          desc: "Desk right-click will be our own clean menu by default. How should you reach standard Windows options (OneDrive, Tailscale, Defender, Properties)?",
+          recommended: "A",
+          options: {
+            A: {
+              label: "Subtle Bottom Row + Shift+Right-Click",
+              summary: "Always reachable with Shift+Right-Click, plus one subtle footer row 'Windows Menu...' inside File Card menus for discoverability.",
+              meta: "Discoverable + fast shortcut",
+              wire: function () {
+                return (
+                  '<div class="mw-row"><span class="mw-row-l">' + ico("folder", 11) + 'Show in Explorer</span></div>' +
+                  '<div class="mw-div"></div>' +
+                  '<div class="mw-row muted"><span class="mw-row-l">' + ico("win", 11) + 'Windows Menu...</span><span style="font-size:9px">Shift+RC</span></div>'
+                );
+              }
+            },
+            B: {
+              label: "Shift+Right-Click Only (Pure Desk Menu)",
+              summary: "No Windows row inside the Desk menu at all; hold Shift+Right-Click whenever you want the native OS shell menu.",
+              meta: "Zero extra rows",
+              wire: function () {
+                return (
+                  '<div class="mw-row"><span class="mw-row-l">' + ico("folder", 11) + 'Show in Explorer</span></div>' +
+                  '<div class="mw-row muted" style="font-style:italic">Shift+Right-Click -> Win11 menu</div>'
+                );
+              }
+            },
+            C: {
+              label: "Windows Button in Top Quick Bar",
+              summary: "Add a compact 6th icon button ('Win') to the top action strip so it takes zero vertical rows and stays 1 click away.",
+              meta: "1 click, zero extra height",
+              wire: function () {
+                return (
+                  '<div class="mw-bar cols-6">' +
+                    '<div class="mw-chip hi">' + ico("eye", 10) + '</div>' +
+                    '<div class="mw-chip">' + ico("copy", 10) + '</div>' +
+                    '<div class="mw-chip">' + ico("cut", 10) + '</div>' +
+                    '<div class="mw-chip">' + ico("pencil", 10) + '</div>' +
+                    '<div class="mw-chip red">' + ico("trash", 10) + '</div>' +
+                    '<div class="mw-chip">' + ico("win", 10) + '</div>' +
+                  '</div>'
+                );
+              }
+            }
+          }
+        },
+        {
+          id: "visual-style",
+          shortTitle: "5. Visuals",
+          title: "Icon Treatment & Visual Scannability",
+          desc: "What visual cue helps you spot the right row fastest without making the menu feel noisy?",
+          recommended: "A",
+          options: {
+            A: {
+              label: "Monochrome Outline Icons + Micro-Labels",
+              summary: "Crisp 14px outline icons in muted ink paired with subtle section headers and monospace shortcut hints.",
+              meta: "Calm, native Win11 craft",
+              wire: function () {
+                return (
+                  '<div class="mw-sec">Actions</div>' +
+                  '<div class="mw-row"><span class="mw-row-l">' + ico("tab", 11) + 'Open in Tab</span><span style="font-size:9px;opacity:.6">Enter</span></div>' +
+                  '<div class="mw-row"><span class="mw-row-l">' + ico("clock", 11) + 'Snooze Stack...</span></div>'
+                );
+              }
+            },
+            B: {
+              label: "Soft Tinted Category Icon Chips",
+              summary: "Small 20x20 color-tinted icon badges (blue = view/open, amber = organize/stack, red = remove) for instant peripheral scanning.",
+              meta: "Fastest visual grouping",
+              wire: function () {
+                return (
+                  '<div class="mw-row"><span class="mw-row-l"><span class="mw-badge blue">' + ico("tab", 10) + '</span>Open in Tab</span></div>' +
+                  '<div class="mw-row"><span class="mw-row-l"><span class="mw-badge amber">' + ico("clock", 10) + '</span>Snooze Stack...</span></div>' +
+                  '<div class="mw-row"><span class="mw-row-l"><span class="mw-badge red">' + ico("ungroup", 10) + '</span>Ungroup Stack</span></div>'
+                );
+              }
+            },
+            C: {
+              label: "Icons Only in Quick Bar (Clean Text Rows)",
+              summary: "Keep icons exclusively in the top action bar so rows below read like a quiet, minimal typographic list with section headers.",
+              meta: "Quietest / minimal chrome",
+              wire: function () {
+                return (
+                  '<div class="mw-sec">Stack</div>' +
+                  '<div class="mw-row"><span>Browse Cards (2)...</span></div>' +
+                  '<div class="mw-row"><span>Snooze Stack...</span></div>'
+                );
+              }
+            }
+          }
+        }
+      ];
+
+      function defaultState() {
+        const items = {};
+        DECISIONS.forEach(function (d) {
+          items[d.id] = { choice: "undecided", blend_of: [], note: "" };
+        });
+        return {
+          items: items,
+          overall_notes: "",
+          sandbox: {
+            target: "stack",
+            compare: "live",
+            desk: "light",
+            stackView: "stacked"
+          }
+        };
+      }
+
+      function loadState() {
+        const base = defaultState();
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return base;
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.items) {
+            DECISIONS.forEach(function (d) {
+              if (parsed.items[d.id]) {
+                base.items[d.id] = {
+                  choice: parsed.items[d.id].choice || "undecided",
+                  blend_of: Array.isArray(parsed.items[d.id].blend_of) ? parsed.items[d.id].blend_of : [],
+                  note: typeof parsed.items[d.id].note === "string" ? parsed.items[d.id].note : ""
+                };
+              }
+            });
+          }
+          if (typeof parsed.overall_notes === "string") {
+            base.overall_notes = parsed.overall_notes;
+          }
+          if (parsed.sandbox) {
+            base.sandbox = Object.assign(base.sandbox, parsed.sandbox);
+          }
+        } catch (_e) {
+          // Restricted storage — continue in memory cleanly
+        }
+        return base;
+      }
+
+      let state = loadState();
+      let dirty = false;
+      let openSubId = null;
+      let toastTimer = null;
+
+      function saveDraft() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch (_e) {}
+      }
+
+      function markDirty() {
+        dirty = true;
+        saveDraft();
+      }
+
+      window.addEventListener("beforeunload", function (e) {
+        if (!dirty) return;
+        e.preventDefault();
+        e.returnValue = "";
+      });
+
+      // Resolve effective preview option for the live sandbox without altering honest 'undecided' state
+      function effectiveChoice(id) {
+        const st = state.items[id];
+        if (!st) return "A";
+        if (st.choice === "A" || st.choice === "B" || st.choice === "C") return st.choice;
+        if (st.choice === "blend" && st.blend_of.length > 0) return st.blend_of[0];
+        const def = DECISIONS.find(function (d) { return d.id === id; });
+        return def ? def.recommended : "A";
+      }
+
+      function showStageToast(msg) {
+        const el = document.getElementById("stageToast");
+        if (!el) return;
+        el.textContent = msg;
+        el.classList.add("is-visible");
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () {
+          el.classList.remove("is-visible");
+        }, 1800);
+      }
+
+      function renderIconSpan(iconName, visualMode, tone) {
+        if (visualMode === "C") return "";
+        if (visualMode === "B") {
+          const cls = "dm-ico is-badge" + (tone ? " tone-" + tone : "");
+          return '<span class="' + cls + '">' + ico(iconName, 12) + '</span>';
+        }
+        return '<span class="dm-ico">' + ico(iconName, 14) + '</span>';
+      }
+
+      function renderMenuRow(cfg, visualMode) {
+        const hasSub = Array.isArray(cfg.children) && cfg.children.length > 0;
+        const isOpen = hasSub && openSubId === cfg.id;
+        let cls = "dm-row";
+        if (cfg.bold) cls += " is-bold";
+        if (cfg.danger) cls += " is-danger";
+        if (cfg.subtle) cls += " is-subtle";
+        if (isOpen) cls += " is-open";
+
+        let leftHtml = "";
+        if (cfg.dotColor) {
+          leftHtml += '<span class="cab-dot" style="background:' + cfg.dotColor + '"></span>';
+        } else if (cfg.icon) {
+          leftHtml += renderIconSpan(cfg.icon, visualMode, cfg.tone);
+        }
+        leftHtml += '<span class="dm-row-label">' + cfg.label + '</span>';
+
+        let rightHtml = "";
+        if (hasSub) {
+          rightHtml = '<span class="dm-ico" style="width:13px">' + ico("chev", 13) + '</span>';
+        } else if (cfg.kbd) {
+          rightHtml = '<span class="dm-kbd">' + cfg.kbd + '</span>';
+        }
+
+        let subHtml = "";
+        if (hasSub) {
+          subHtml = '<div class="dm-submenu">' +
+            cfg.children.map(function (c) {
+              if (c.divider) return '<div class="dm-divider"></div>';
+              if (c.section) return '<div class="dm-section">' + c.section + '</div>';
+              return renderMenuRow(c, visualMode);
+            }).join("") +
+          '</div>';
+        }
+
+        return (
+          '<div class="dm-row-wrap' + (isOpen ? ' is-sub-open' : '') + '" data-sub-wrap="' + (hasSub ? cfg.id : '') + '">' +
+            '<button type="button" class="' + cls + '" data-action="' + (cfg.action || cfg.label) + '" data-sub-trigger="' + (hasSub ? cfg.id : '') + '">' +
+              '<span class="dm-row-left">' + leftHtml + '</span>' +
+              rightHtml +
+            '</button>' +
+            subHtml +
+          '</div>'
+        );
+      }
+
+      function buildLiveMenuSpec() {
+        const struct = effectiveChoice("menu-structure");
+        const stackOpt = effectiveChoice("stack-controls");
+        const filing = effectiveChoice("filing-actions");
+        const winOpt = effectiveChoice("windows-shell-access");
+        const vis = effectiveChoice("visual-style");
+        const isStack = state.sandbox.target === "stack";
+
+        const quickActions = isStack
+          ? [
+              { icon: "tab", label: "Tab", primary: true, action: "Open Stack in Tab" },
+              { icon: "copy", label: "Copy", action: "Copy 2 Stack files" },
+              { icon: "cut", label: "Cut", action: "Cut 2 Stack files" },
+              { icon: "pencil", label: "Rename", action: "Rename Stack" },
+              { icon: "ungroup", label: "Ungroup", danger: true, action: "Ungroup Stack" }
+            ]
+          : [
+              { icon: "eye", label: "Peek", primary: true, action: "Peek Q3-Budget.xlsx" },
+              { icon: "copy", label: "Copy", action: "Copy Q3-Budget.xlsx" },
+              { icon: "cut", label: "Cut", action: "Cut Q3-Budget.xlsx" },
+              { icon: "pencil", label: "Rename", action: "Inline Rename (F2)" },
+              { icon: "trash", label: "Delete", danger: true, action: "Move to Recycle Bin" }
+            ];
+
+        if (!isStack && winOpt === "C") {
+          quickActions.push({ icon: "win", label: "Win", action: "Opened classic Win11 Shell menu" });
+        }
+
+        const blocks = [];
+        blocks.push({ kind: "quickbar", actions: quickActions });
+
+        const filingSubChildren = [
+          { section: "Pinned Cabinets" },
+          { id: "cab-work", label: "Work Projects", dotColor: "#2f66c4", action: "Moved to Work Projects cabinet" },
+          { id: "cab-tax", label: "Taxes 2026", dotColor: "#2d8a5b", action: "Moved to Taxes 2026 cabinet" },
+          { divider: true },
+          ...(isStack
+            ? [
+                { id: "mv-flat", label: "Choose Folder (flat)...", icon: "folder", tone: "amber", action: "Move Stack files to folder" },
+                { id: "mv-sub", label: 'As "New Stack\\" Folder...', icon: "folder", tone: "amber", action: "Move Stack as subfolder" },
+                { id: "mv-dsub", label: "Desktop Subfolder...", icon: "folder", tone: "amber", action: "Move to Desktop subfolder" }
+              ]
+            : [
+                ...(filing === "A" ? [{ id: "mv-drawer", label: "Unsorted Drawer", icon: "inbox", tone: "amber", action: "Tucked into Unsorted Drawer" }] : []),
+                { id: "mv-folder", label: "Choose Folder...", icon: "folder", tone: "amber", action: "Move to folder..." },
+                { id: "cp-folder", label: "Copy to Folder...", icon: "copy", tone: "blue", action: "Copy to folder..." }
+              ])
+        ];
+
+        const layerSubChildren = [
+          { id: "z-front", label: "Bring to Front", kbd: "Ctrl+]", action: "Brought to front" },
+          { id: "z-fwd", label: "Bring Forward", kbd: "]", action: "Brought forward" },
+          { id: "z-bwd", label: "Send Backward", kbd: "[", action: "Sent backward" },
+          { id: "z-back", label: "Send to Back", kbd: "Ctrl+[", action: "Sent to back" }
+        ];
+
+        if (isStack) {
+          if (stackOpt === "A") {
+            blocks.push({ kind: "divider" });
+            blocks.push({ kind: "view-seg" });
+          }
+
+          if (struct === "C") {
+            blocks.push({
+              kind: "tiles",
+              tiles: [
+                { icon: "list", label: "Browse (2)", action: "Browse Cards popover" },
+                { icon: "cycle", label: "Cycle Top", action: "Cycled top card" },
+                ...(stackOpt !== "B" ? [{ icon: "clock", label: "Snooze...", action: "Snooze Stack picker" }] : []),
+                ...(stackOpt !== "B" ? [{ icon: "eyeOff", label: "Hide Preview", action: "Toggled Stack previews" }] : [])
+              ]
+            });
+          } else {
+            blocks.push({ kind: "divider" });
+            if (struct === "B" || vis === "A" || vis === "C") {
+              blocks.push({ kind: "section", label: "Stack" });
+            }
+            blocks.push({ kind: "row", id: "browse", label: "Browse Cards (2)...", icon: "list", tone: "blue", action: "Opened Browse Cards popover" });
+            blocks.push({ kind: "row", id: "cycle", label: "Cycle Top Card", icon: "cycle", tone: "blue", kbd: "Alt+Down", action: "Cycled top card" });
+
+            if (stackOpt === "A") {
+              blocks.push({ kind: "row", id: "snooze", label: "Snooze Stack...", icon: "clock", tone: "amber", action: "Opened Snooze picker" });
+              blocks.push({ kind: "row", id: "hide-prev", label: "Hide Stack Previews", icon: "eyeOff", tone: "amber", action: "Toggled Stack previews" });
+            } else if (stackOpt === "C") {
+              blocks.push({
+                kind: "row",
+                id: "appearance-sub",
+                label: "Appearance & View",
+                icon: "eyeOff",
+                tone: "amber",
+                children: [
+                  { id: "v-s", label: "Stacked (Paper Pile)", icon: "check", action: "Switched to Stacked" },
+                  { id: "v-l", label: "Loose Stack", action: "Switched to Loose" },
+                  { id: "v-f", label: "Fanned (Cascade)", action: "Switched to Fanned" },
+                  { divider: true },
+                  { id: "snooze-c", label: "Snooze Stack...", icon: "clock", action: "Opened Snooze picker" },
+                  { id: "hide-c", label: "Hide Stack Previews", icon: "eyeOff", action: "Toggled previews" }
+                ]
+              });
+            }
+          }
+
+          blocks.push({ kind: "divider" });
+          if (struct === "B") {
+            blocks.push({ kind: "section", label: "Organize & Layer" });
+          }
+
+          if (filing === "C") {
+            blocks.push({ kind: "row", id: "mv-flat-top", label: "Move Files to Folder...", icon: "folder", tone: "amber", action: "Move Stack files to folder" });
+            blocks.push({ kind: "row", id: "mv-sub-top", label: 'Move as "New Stack\\"...', icon: "folder", tone: "amber", action: "Move Stack as subfolder" });
+          } else {
+            blocks.push({
+              kind: "row",
+              id: "file-sub",
+              label: "Move / File Stack...",
+              icon: "folder",
+              tone: "amber",
+              children: filingSubChildren
+            });
+          }
+
+          blocks.push({
+            kind: "row",
+            id: "layer-sub",
+            label: "Arrange Layer",
+            icon: "layers",
+            tone: "blue",
+            children: layerSubChildren
+          });
+        } else {
+          // File Card Menu
+          blocks.push({ kind: "divider" });
+          if (struct === "C") {
+            blocks.push({
+              kind: "tiles",
+              tiles: [
+                { icon: "open", label: "Open App", action: "Opened Q3-Budget.xlsx" },
+                { icon: "folder", label: "Explorer", action: "Revealed in File Explorer" },
+                { icon: "inbox", label: "To Drawer", action: "Tucked into Unsorted Drawer" },
+                { icon: "eyeOff", label: "Hide Preview", action: "Toggled card preview" }
+              ]
+            });
+          } else {
+            if (struct === "B" || vis === "A" || vis === "C") {
+              blocks.push({ kind: "section", label: "File" });
+            }
+            blocks.push({ kind: "row", id: "open-file", label: "Open", icon: "open", tone: "blue", bold: true, kbd: "Enter", action: "Opened Q3-Budget.xlsx" });
+            blocks.push({ kind: "row", id: "reveal-file", label: "Show in File Explorer", icon: "folder", tone: "blue", action: "Revealed in File Explorer" });
+
+            blocks.push({ kind: "divider" });
+            if (struct === "B" || vis === "A" || vis === "C") {
+              blocks.push({ kind: "section", label: "Organize" });
+            }
+
+            if (filing === "A") {
+              blocks.push({
+                kind: "row",
+                id: "file-sub",
+                label: "Move / File to...",
+                icon: "folder",
+                tone: "amber",
+                children: filingSubChildren
+              });
+            } else if (filing === "B") {
+              blocks.push({ kind: "row", id: "drawer-top", label: "Move to Unsorted Drawer", icon: "inbox", tone: "amber", action: "Tucked into Unsorted Drawer" });
+              blocks.push({
+                kind: "row",
+                id: "file-sub",
+                label: "Send to Folder...",
+                icon: "folder",
+                tone: "amber",
+                children: filingSubChildren
+              });
+            } else {
+              blocks.push({ kind: "row", id: "drawer-c", label: "Unsorted Drawer", icon: "inbox", tone: "amber", action: "Tucked into Unsorted Drawer" });
+              blocks.push({ kind: "row", id: "mv-c", label: "Move to Folder...", icon: "folder", tone: "amber", action: "Move to folder..." });
+              blocks.push({ kind: "row", id: "cp-c", label: "Copy to Folder...", icon: "copy", tone: "blue", action: "Copy to folder..." });
+            }
+
+            blocks.push({
+              kind: "row",
+              id: "layer-sub",
+              label: "Layer & Preview",
+              icon: "layers",
+              tone: "blue",
+              children: [
+                { id: "hide-card", label: "Hide Card Preview", icon: "eyeOff", action: "Toggled card preview" },
+                { divider: true },
+                ...layerSubChildren
+              ]
+            });
+          }
+
+          if (struct === "C") {
+            blocks.push({
+              kind: "row",
+              id: "file-sub",
+              label: "Move to Cabinet / Folder...",
+              icon: "folder",
+              tone: "amber",
+              children: filingSubChildren
+            });
+            blocks.push({
+              kind: "row",
+              id: "layer-sub",
+              label: "Arrange Layer",
+              icon: "layers",
+              tone: "blue",
+              children: layerSubChildren
+            });
+          }
+
+          if (winOpt === "A") {
+            blocks.push({ kind: "divider" });
+            blocks.push({
+              kind: "row",
+              id: "win-classic",
+              label: "Windows Menu...",
+              icon: "win",
+              subtle: true,
+              kbd: "Shift+RC",
+              action: "Opened classic Win11 Shell menu"
+            });
+          }
+        }
+
+        return { blocks: blocks, struct: struct, vis: vis };
+      }
+
+      function renderBeforeMenuHtml() {
+        const rows = state.sandbox.target === "stack"
+          ? [
+              "Open in Tab", "Browse Cards (2)...", "Cycle Top Card", "Rename Stack",
+              "---",
+              "Stacked View (Paper Pile)", "Loose Stack View", "Fanned View (Cascade)",
+              "---",
+              "Snooze Stack...", "Hide Stack Previews",
+              "---",
+              "Bring to Front", "Bring Forward", "Send Backward", "Send to Back",
+              "---",
+              "Copy Stack Files (2)", "Cut Stack Files (2)", "Move Stack Files to Folder...",
+              'Move as "New Stack\\" Folder to...', "Move to Desktop Subfolder...", "Ungroup Stack"
+            ]
+          : [
+              "Peek", "Open", "Rename", "Show in File Explorer",
+              "---",
+              "Copy", "Cut", "Move to Folder...", "Copy to Folder...",
+              "---",
+              "Group Selected into Stack", "Hide Preview", "Move to Unsorted Drawer",
+              "---",
+              "Bring to Front", "Bring Forward", "Send Backward", "Send to Back",
+              "---",
+              "Classic Windows Menu...", "Move to Recycle Bin"
+            ];
+
+        const count = rows.filter(function (r) { return r !== "---"; }).length;
+        return (
+          '<div class="menu-column">' +
+            '<span class="menu-col-tag">Current (' + count + ' flat rows)</span>' +
+            '<div class="desk-menu is-before">' +
+              rows.map(function (r) {
+                if (r === "---") return '<div class="dm-divider"></div>';
+                return '<div class="dm-row" style="min-height:23px;font-size:11.5px;cursor:default;"><span class="dm-row-label">' + r + '</span></div>';
+              }).join("") +
+            '</div>' +
+          '</div>'
+        );
+      }
+
+      function renderStage() {
+        const vp = document.getElementById("stageViewport");
+        vp.className = "stage-viewport " + (state.sandbox.desk === "dark" ? "desk-dark" : "desk-light");
+
+        const isStack = state.sandbox.target === "stack";
+        const spec = buildLiveMenuSpec();
+
+        let topLevelRowCount = 0;
+        const menuInner = spec.blocks.map(function (b) {
+          if (b.kind === "quickbar") {
+            const colsClass = b.actions.length === 6 ? "cols-6" : "cols-5";
+            return (
+              '<div class="dm-quickbar ' + colsClass + '">' +
+                b.actions.map(function (a) {
+                  let cls = "dm-qbtn";
+                  if (a.primary) cls += " is-primary";
+                  if (a.danger) cls += " is-danger";
+                  return '<button type="button" class="' + cls + '" data-action="' + a.action + '">' + ico(a.icon, 14) + '<span class="ql">' + a.label + '</span></button>';
+                }).join("") +
+              '</div>'
+            );
+          }
+          if (b.kind === "divider") return '<div class="dm-divider"></div>';
+          if (b.kind === "section") return '<div class="dm-section">' + b.label + '</div>';
+          if (b.kind === "view-seg") {
+            topLevelRowCount += 1;
+            const cur = state.sandbox.stackView;
+            return (
+              '<div class="dm-inline-seg" role="group" aria-label="Stack view mode">' +
+                ["stacked", "loose", "fanned"].map(function (mode) {
+                  const lbl = mode.charAt(0).toUpperCase() + mode.slice(1);
+                  return '<button type="button" class="' + (cur === mode ? "is-active" : "") + '" data-stack-view="' + mode + '">' + lbl + '</button>';
+                }).join("") +
+              '</div>'
+            );
+          }
+          if (b.kind === "tiles") {
+            topLevelRowCount += Math.ceil(b.tiles.length / 2);
+            return (
+              '<div class="dm-palette-grid">' +
+                b.tiles.map(function (t) {
+                  return '<button type="button" class="dm-tile" data-action="' + t.action + '">' + ico(t.icon, 13) + '<span>' + t.label + '</span></button>';
+                }).join("") +
+              '</div>'
+            );
+          }
+          if (b.kind === "row") {
+            topLevelRowCount += 1;
+            return renderMenuRow(b, spec.vis);
+          }
+          return "";
+        }).join("");
+
+        const targetHtml = isStack
+          ? (
+              '<div class="sim-target">' +
+                '<div class="sim-focus-bar">' +
+                  '<span style="color:var(--m-accent);font-weight:700">Open Tab</span>' +
+                  '<span class="sim-focus-pill"><span class="on">Stacked</span><span>Loose</span><span>Fanned</span></span>' +
+                '</div>' +
+                '<div class="sim-stack-header"><span class="sim-stack-bar"></span>New Stack <span style="opacity:.6">2</span></div>' +
+                '<div class="sim-card">' +
+                  '<div class="sim-card-preview">' + ico("layers", 26) + '</div>' +
+                  '<div class="sim-card-label">2 items</div>' +
+                '</div>' +
+                '<span class="sim-caption">Right-clicked Stack</span>' +
+              '</div>'
+            )
+          : (
+              '<div class="sim-target">' +
+                '<div class="sim-card">' +
+                  '<div class="sim-card-preview">' + ico("file", 26) + '</div>' +
+                  '<div class="sim-card-label">Q3-Budget.xlsx</div>' +
+                '</div>' +
+                '<span class="sim-caption">Right-clicked Card</span>' +
+              '</div>'
+            );
+
+        const newMenuHtml = (
+          '<div class="menu-column">' +
+            '<span class="menu-col-tag">Redesigned (Quick bar + ' + topLevelRowCount + ' rows)</span>' +
+            '<div class="desk-menu' + (spec.struct === "C" ? " is-palette" : "") + '" id="liveDeskMenu">' +
+              menuInner +
+            '</div>' +
+          '</div>'
+        );
+
+        vp.innerHTML =
+          (state.sandbox.compare === "side" ? renderBeforeMenuHtml() : targetHtml) +
+          newMenuHtml +
+          '<div class="stage-toast" id="stageToast"></div>';
+
+        // Wire live menu interactions
+        const liveMenu = document.getElementById("liveDeskMenu");
+        function positionSubmenu(wrap) {
+          const sub = wrap.querySelector(".dm-submenu");
+          if (!sub) return;
+          sub.classList.remove("flip-left");
+          const vpRect = vp.getBoundingClientRect();
+          const subRect = sub.getBoundingClientRect();
+          if (subRect.right > vpRect.right - 6) {
+            sub.classList.add("flip-left");
+          }
+        }
+        if (liveMenu) {
+          liveMenu.querySelectorAll(".dm-row-wrap.is-sub-open").forEach(positionSubmenu);
+          liveMenu.querySelectorAll("[data-action]").forEach(function (btn) {
+            btn.addEventListener("click", function (e) {
+              const subId = btn.getAttribute("data-sub-trigger");
+              if (subId) {
+                e.stopPropagation();
+                openSubId = openSubId === subId ? null : subId;
+                renderStage();
+                return;
+              }
+              openSubId = null;
+              renderStage();
+              showStageToast(btn.getAttribute("data-action"));
+            });
+          });
+
+          liveMenu.querySelectorAll("[data-sub-wrap]").forEach(function (wrap) {
+            const subId = wrap.getAttribute("data-sub-wrap");
+            if (!subId) return;
+            wrap.addEventListener("mouseenter", function () {
+              if (openSubId !== subId) {
+                openSubId = subId;
+                liveMenu.querySelectorAll(".dm-row-wrap.is-sub-open").forEach(function (w) {
+                  w.classList.remove("is-sub-open");
+                  const b = w.querySelector(".dm-row");
+                  if (b) b.classList.remove("is-open");
+                });
+                wrap.classList.add("is-sub-open");
+                const b = wrap.querySelector(".dm-row");
+                if (b) b.classList.add("is-open");
+                positionSubmenu(wrap);
+              }
+            });
+            wrap.addEventListener("mouseleave", function () {
+              if (openSubId === subId) {
+                openSubId = null;
+                wrap.classList.remove("is-sub-open");
+                const b = wrap.querySelector(".dm-row");
+                if (b) b.classList.remove("is-open");
+              }
+            });
+          });
+
+          liveMenu.querySelectorAll("[data-stack-view]").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+              state.sandbox.stackView = btn.getAttribute("data-stack-view");
+              saveDraft();
+              renderStage();
+              showStageToast("Stack view -> " + btn.textContent);
+            });
+          });
+        }
+
+        // Update status strip showing Previewing vs Decided honestly
+        const badgesEl = document.getElementById("stageStatusBadges");
+        badgesEl.innerHTML = DECISIONS.map(function (d) {
+          const st = state.items[d.id];
+          const isDec = st.choice !== "undecided";
+          const eff = effectiveChoice(d.id);
+          const lbl = isDec
+            ? (st.choice === "blend" ? "Blend (" + (st.blend_of.join("+") || "?") + ")" : st.choice === "none" ? "Rethink" : "Opt " + st.choice)
+            : "Preview " + eff;
+          return '<span class="live-badge' + (isDec ? " is-decided" : "") + '">' + d.shortTitle.split(". ")[1] + ': <strong>' + lbl + '</strong></span>';
+        }).join("");
+
+        const beforeCount = isStack ? 19 : 17;
+        document.getElementById("rowCountMeta").textContent =
+          "Vertical rows: " + beforeCount + " -> " + topLevelRowCount + " (+ top quick bar)";
+      }
+
+      function renderDecisions() {
+        const container = document.getElementById("decisionsContainer");
+        container.innerHTML = DECISIONS.map(function (d, idx) {
+          const st = state.items[d.id];
+          const isDecided = st.choice !== "undecided";
+          let stateText = "Undecided";
+          let stateCls = "dc-state-tag";
+          if (st.choice === "A" || st.choice === "B" || st.choice === "C") {
+            stateText = "Picked Option " + st.choice;
+            stateCls += " is-picked";
+          } else if (st.choice === "blend") {
+            stateText = "Blend / Mix";
+            stateCls += " is-picked";
+          } else if (st.choice === "none") {
+            stateText = "None / Rethink";
+            stateCls += " is-none";
+          }
+
+          const optionsHtml = ["A", "B", "C"].map(function (key) {
+            const opt = d.options[key];
+            const selected = st.choice === key;
+            const isRec = d.recommended === key;
+            return (
+              '<button type="button" class="opt-card' + (selected ? " is-selected" : "") + '" data-decision="' + d.id + '" data-choice="' + key + '">' +
+                '<div class="opt-top">' +
+                  '<span class="opt-key">OPTION ' + key + '</span>' +
+                  (isRec ? '<span class="rec-badge">Recommended</span>' : '') +
+                '</div>' +
+                '<p class="opt-name">' + opt.label + '</p>' +
+                '<p class="opt-summary">' + opt.summary + '</p>' +
+                '<div class="mini-wire">' + opt.wire() + '</div>' +
+                '<div class="opt-meta"><span>' + opt.meta + '</span><span>' + (selected ? "Selected" : "Click to pick") + '</span></div>' +
+              '</button>'
+            );
+          }).join("");
+
+          const blendHtml = st.choice === "blend"
+            ? (
+                '<div class="blend-box">' +
+                  '<span>Combine:</span>' +
+                  ["A", "B", "C"].map(function (k) {
+                    const checked = st.blend_of.indexOf(k) !== -1 ? "checked" : "";
+                    return '<label><input type="checkbox" data-blend-decision="' + d.id + '" value="' + k + '" ' + checked + ' /> Option ' + k + '</label>';
+                  }).join("") +
+                '</div>'
+              )
+            : "";
+
+          return (
+            '<section class="decision-card' + (isDecided ? " is-decided" : "") + '" id="card-' + d.id + '">' +
+              '<div class="dc-head">' +
+                '<div>' +
+                  '<div class="dc-title-row"><span class="dc-num">' + (idx + 1) + '</span><h3 class="dc-title">' + d.title + '</h3></div>' +
+                  '<p class="dc-desc">' + d.desc + '</p>' +
+                '</div>' +
+                '<span class="' + stateCls + '">' + stateText + '</span>' +
+              '</div>' +
+              '<div class="options-grid">' + optionsHtml + '</div>' +
+              blendHtml +
+              '<div class="dc-footer">' +
+                '<button type="button" class="alt-btn' + (st.choice === "blend" ? " is-active" : "") + '" data-decision="' + d.id + '" data-choice="blend">Blend / Mix</button>' +
+                '<button type="button" class="alt-btn is-warn' + (st.choice === "none" ? " is-active" : "") + '" data-decision="' + d.id + '" data-choice="none">None / Rethink</button>' +
+                '<input type="text" class="note-input" data-note-decision="' + d.id + '" value="' + escapeAttr(st.note) + '" placeholder="Optional note for this item..." />' +
+              '</div>' +
+            '</section>'
+          );
+        }).join("");
+
+        // Wire choice buttons (click active again -> toggle back to undecided)
+        container.querySelectorAll("[data-decision][data-choice]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            const id = btn.getAttribute("data-decision");
+            const ch = btn.getAttribute("data-choice");
+            const cur = state.items[id];
+            if (cur.choice === ch) {
+              cur.choice = "undecided";
+              cur.blend_of = [];
+            } else {
+              cur.choice = ch;
+              if (ch !== "blend") cur.blend_of = [];
+            }
+            markDirty();
+            syncAll();
+          });
+        });
+
+        // Wire Blend checkboxes
+        container.querySelectorAll("[data-blend-decision]").forEach(function (cb) {
+          cb.addEventListener("change", function () {
+            const id = cb.getAttribute("data-blend-decision");
+            const val = cb.value;
+            const list = state.items[id].blend_of;
+            if (cb.checked) {
+              if (list.indexOf(val) === -1) list.push(val);
+            } else {
+              state.items[id].blend_of = list.filter(function (x) { return x !== val; });
+            }
+            state.items[id].blend_of.sort();
+            markDirty();
+            syncAll();
+          });
+        });
+
+        // Wire per-item notes (update without rebuilding inputs to preserve cursor)
+        container.querySelectorAll("[data-note-decision]").forEach(function (inp) {
+          inp.addEventListener("input", function () {
+            const id = inp.getAttribute("data-note-decision");
+            state.items[id].note = inp.value;
+            markDirty();
+            renderJsonPreview();
+          });
+        });
+      }
+
+      function escapeAttr(str) {
+        return String(str || "")
+          .replace(/&/g, "&amp;")
+          .replace(/"/g, "&quot;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;");
+      }
+
+      function buildExportPayload() {
+        const counts = { A: 0, B: 0, C: 0, blend: 0, none: 0, undecided: 0 };
+        const items = DECISIONS.map(function (d) {
+          const st = state.items[d.id];
+          counts[st.choice] = (counts[st.choice] || 0) + 1;
+          let choiceLabel = "Undecided";
+          if (st.choice === "A" || st.choice === "B" || st.choice === "C") {
+            choiceLabel = d.options[st.choice].label;
+          } else if (st.choice === "blend") {
+            choiceLabel = "Blend / Mix";
+          } else if (st.choice === "none") {
+            choiceLabel = "None / Rethink";
+          }
+          const out = {
+            id: d.id,
+            title: d.title,
+            choice: st.choice,
+            choice_label: choiceLabel
+          };
+          if (st.choice === "blend") {
+            out.blend_of = st.blend_of.slice();
+          }
+          if (st.note.trim()) {
+            out.note = st.note.trim();
+          }
+          return out;
+        });
+
+        return {
+          schema: "decision-board/v1",
+          project: PROJECT,
+          round: ROUND,
+          source_commit: SOURCE_COMMIT,
+          exported_at: new Date().toISOString(),
+          summary_counts: counts,
+          items: items,
+          overall: {
+            notes: state.overall_notes.trim(),
+            sandbox_state: {
+              last_viewed_target: state.sandbox.target,
+              desk_theme: state.sandbox.desk
+            }
+          }
+        };
+      }
+
+      function renderTopbar() {
+        let decided = 0;
+        DECISIONS.forEach(function (d) {
+          if (state.items[d.id].choice !== "undecided") decided += 1;
+        });
+        const pill = document.getElementById("progressPill");
+        pill.textContent = decided + " / " + DECISIONS.length + " decided";
+        pill.className = "progress-pill" + (decided === DECISIONS.length ? " is-done" : "");
+
+        const jumps = document.getElementById("jumpPills");
+        jumps.innerHTML = DECISIONS.map(function (d) {
+          const picked = state.items[d.id].choice !== "undecided";
+          return '<a class="jump-pill' + (picked ? " is-picked" : "") + '" href="#card-' + d.id + '">' + d.shortTitle + '</a>';
+        }).join("");
+      }
+
+      function renderJsonPreview() {
+        const pre = document.getElementById("jsonPreview");
+        pre.textContent = JSON.stringify(buildExportPayload(), null, 2);
+      }
+
+      function syncAll() {
+        renderTopbar();
+        renderStage();
+        renderDecisions();
+        renderJsonPreview();
+      }
+
+      function setCopyFeedback(msg) {
+        const el = document.getElementById("copyFeedback");
+        el.textContent = msg;
+        setTimeout(function () {
+          if (el.textContent === msg) el.textContent = "";
+        }, 3200);
+      }
+
+      function handleCopyJson() {
+        const text = JSON.stringify(buildExportPayload(), null, 2);
+        function onSuccess() {
+          dirty = false;
+          setCopyFeedback("Copied JSON — paste it into chat!");
+        }
+        function fallbackCopy() {
+          try {
+            const ta = document.createElement("textarea");
+            ta.value = text;
+            ta.setAttribute("readonly", "");
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            const ok = document.execCommand("copy");
+            document.body.removeChild(ta);
+            if (ok) {
+              onSuccess();
+              return;
+            }
+          } catch (_e) {}
+          const det = document.getElementById("jsonDetails");
+          det.open = true;
+          const pre = document.getElementById("jsonPreview");
+          const range = document.createRange();
+          range.selectNodeContents(pre);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+          setCopyFeedback("Clipboard blocked — JSON preview opened & selected (press Ctrl+C)");
+        }
+
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(onSuccess).catch(fallbackCopy);
+        } else {
+          fallbackCopy();
+        }
+      }
+
+      function handleDownloadJson() {
+        const text = JSON.stringify(buildExportPayload(), null, 2);
+        const blob = new Blob([text], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = ROUND + "-decisions.json";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+        dirty = false;
+        setCopyFeedback("Downloaded " + ROUND + "-decisions.json");
+      }
+
+      // Wire sandbox top controls
+      document.querySelectorAll("[data-target]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          state.sandbox.target = btn.getAttribute("data-target");
+          openSubId = null;
+          document.querySelectorAll("[data-target]").forEach(function (b) {
+            b.classList.toggle("is-active", b === btn);
+          });
+          saveDraft();
+          renderStage();
+          renderJsonPreview();
+        });
+      });
+
+      document.querySelectorAll("[data-compare]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          state.sandbox.compare = btn.getAttribute("data-compare");
+          document.querySelectorAll("[data-compare]").forEach(function (b) {
+            b.classList.toggle("is-active", b === btn);
+          });
+          saveDraft();
+          renderStage();
+        });
+      });
+
+      document.querySelectorAll("[data-desk]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          state.sandbox.desk = btn.getAttribute("data-desk");
+          document.querySelectorAll("[data-desk]").forEach(function (b) {
+            b.classList.toggle("is-active", b === btn);
+          });
+          saveDraft();
+          renderStage();
+          renderJsonPreview();
+        });
+      });
+
+      const overallEl = document.getElementById("overallNotes");
+      overallEl.value = state.overall_notes;
+      overallEl.addEventListener("input", function () {
+        state.overall_notes = overallEl.value;
+        markDirty();
+        renderJsonPreview();
+      });
+
+      document.getElementById("topCopyBtn").addEventListener("click", handleCopyJson);
+      document.getElementById("bottomCopyBtn").addEventListener("click", handleCopyJson);
+      document.getElementById("topDownloadBtn").addEventListener("click", handleDownloadJson);
+      document.getElementById("bottomDownloadBtn").addEventListener("click", handleDownloadJson);
+
+      document.getElementById("resetBtn").addEventListener("click", function () {
+        if (!window.confirm("Reset all picks and notes in this draft?")) return;
+        state = defaultState();
+        dirty = false;
+        openSubId = null;
+        try { localStorage.removeItem(STORAGE_KEY); } catch (_e) {}
+        overallEl.value = "";
+        document.querySelectorAll("[data-target]").forEach(function (b) {
+          b.classList.toggle("is-active", b.getAttribute("data-target") === state.sandbox.target);
+        });
+        document.querySelectorAll("[data-compare]").forEach(function (b) {
+          b.classList.toggle("is-active", b.getAttribute("data-compare") === state.sandbox.compare);
+        });
+        document.querySelectorAll("[data-desk]").forEach(function (b) {
+          b.classList.toggle("is-active", b.getAttribute("data-desk") === state.sandbox.desk);
+        });
+        syncAll();
+        setCopyFeedback("Draft reset");
+      });
+
+      // Sync initial segmented button active states if restored from draft
+      document.querySelectorAll("[data-target]").forEach(function (b) {
+        b.classList.toggle("is-active", b.getAttribute("data-target") === state.sandbox.target);
+      });
+      document.querySelectorAll("[data-compare]").forEach(function (b) {
+        b.classList.toggle("is-active", b.getAttribute("data-compare") === state.sandbox.compare);
+      });
+      document.querySelectorAll("[data-desk]").forEach(function (b) {
+        b.classList.toggle("is-active", b.getAttribute("data-desk") === state.sandbox.desk);
+      });
+
+      syncAll();
+    })();
+  </script>
+</body>
+</html>

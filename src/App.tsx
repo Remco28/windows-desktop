@@ -9,6 +9,7 @@ import {
 } from "react";
 import {
   AlarmClock,
+  AppWindow,
   Archive,
   ArrowLeft,
   ArrowUpToLine,
@@ -26,6 +27,7 @@ import {
   Settings,
   Trash2,
   Undo2,
+  Ungroup,
   X,
 } from "lucide-react";
 import { createDeskBackend } from "./backend/adapter";
@@ -36,7 +38,6 @@ import {
   type DeskSnapshot,
   type FileEntry,
   type PinnedCabinet,
-  type ShellMenuItem,
   type StackData,
   type StackMemberLayout,
   type StackViewMode,
@@ -50,7 +51,6 @@ import {
   type ContextMenuQuickBar,
   type ContextMenuRow,
 } from "./components/ContextMenu";
-import { filterShellMenuItems, isShellRenameItem } from "./components/shellMenuFilter";
 import { DrawerPanel } from "./components/DrawerPanel";
 import { FilingCabinetBar } from "./components/FilingCabinetBar";
 import { PeekModal } from "./components/PeekModal";
@@ -205,7 +205,7 @@ export function App() {
     cardDensity: "compact",
     windowBounds: null,
     pinnedCabinets: [],
-    contextMenuMode: "unified",
+    contextMenuMode: "desk",
   });
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -240,14 +240,6 @@ export function App() {
   const [editingNoteCardId, setEditingNoteCardId] = useState<string | null>(null);
   const [renamingCardId, setRenamingCardId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
-  const [shellMenuState, setShellMenuState] = useState<{
-    sessionId: number | null;
-    items: ShellMenuItem[];
-    loading: boolean;
-    error: string | null;
-  } | null>(null);
-  const shellMenuSessionRef = useRef<number | null>(null);
-  const shellMenuReqSeqRef = useRef(0);
 
   // Live drag visuals & Filing Cabinet dock state
   const [draggingCardIds, setDraggingCardIds] = useState<Set<string>>(() => new Set());
@@ -1174,28 +1166,6 @@ export function App() {
     triageOpen,
   ]);
 
-  // Always release any active Win32 IContextMenu COM session when the menu closes or unmounts
-  useEffect(() => {
-    if (contextMenu !== null) return;
-    shellMenuReqSeqRef.current += 1;
-    const activeSession = shellMenuSessionRef.current;
-    if (activeSession !== null) {
-      shellMenuSessionRef.current = null;
-      void backend.closeShellMenu(activeSession);
-    }
-    setShellMenuState(null);
-  }, [backend, contextMenu]);
-
-  useEffect(() => {
-    return () => {
-      const activeSession = shellMenuSessionRef.current;
-      if (activeSession !== null) {
-        shellMenuSessionRef.current = null;
-        void backend.closeShellMenu(activeSession);
-      }
-    };
-  }, [backend]);
-
   if (!deskInfo || !metadata || !history) {
     return <div className="desk-loading">Loading Desk…</div>;
   }
@@ -1281,15 +1251,6 @@ export function App() {
       setSettings(nextSettings);
       if (nextSettings.cardDensity !== settings.cardDensity) {
         notify(`Card size: ${nextSettings.cardDensity}`);
-      } else if (
-        (nextSettings.contextMenuMode ?? "unified") !==
-        (settings.contextMenuMode ?? "unified")
-      ) {
-        notify(
-          (nextSettings.contextMenuMode ?? "unified") === "unified"
-            ? "Right-click menu: Unified Windows"
-            : "Right-click menu: Desk Only"
-        );
       } else {
         notify(
           nextSettings.globalHotkey
@@ -2746,28 +2707,10 @@ export function App() {
     notify(`Created ${note.fileName}`);
   }
 
-  // ---------- Context Menu & Native Windows Shell Integration ----------
-
-  function clearShellMenuSession() {
-    shellMenuReqSeqRef.current += 1;
-    const prevSession = shellMenuSessionRef.current;
-    if (prevSession !== null) {
-      shellMenuSessionRef.current = null;
-      void backend.closeShellMenu(prevSession);
-    }
-    setShellMenuState(null);
-  }
+  // ---------- Context Menu & Classic Windows Shell Access ----------
 
   async function handleOpenClassicShellMenu(targetEntries: FileEntry[]) {
     if (targetEntries.length === 0) return;
-    // Release any open themed menu session first so STA thread is free
-    shellMenuReqSeqRef.current += 1;
-    const prevSession = shellMenuSessionRef.current;
-    if (prevSession !== null) {
-      shellMenuSessionRef.current = null;
-      await backend.closeShellMenu(prevSession);
-    }
-    setShellMenuState(null);
     setContextMenu(null);
 
     try {
@@ -2786,39 +2729,6 @@ export function App() {
     }
   }
 
-  function handleInvokeShellItem(
-    sessionId: number,
-    item: ShellMenuItem,
-    primaryEntry: FileEntry,
-    canRenameInline: boolean
-  ) {
-    if (isShellRenameItem(item) && canRenameInline) {
-      // Let our inline F2 rename handle it cleanly and release the session
-      if (shellMenuSessionRef.current === sessionId) {
-        shellMenuSessionRef.current = null;
-        void backend.closeShellMenu(sessionId);
-      }
-      setRenamingCardId(primaryEntry.id);
-      return;
-    }
-
-    // Rust's invoke_shell_menu_item takes ownership of and frees the session
-    if (shellMenuSessionRef.current === sessionId) {
-      shellMenuSessionRef.current = null;
-    }
-
-    void backend
-      .invokeShellMenuItem(sessionId, item.id)
-      .then((msg) => {
-        if (msg) notify(msg);
-        // Shell extensions (7-Zip, OneDrive, Send to, etc.) may add/change files on Desktop
-        window.setTimeout(() => void refreshDeskSnapshot(), 650);
-      })
-      .catch((err) => {
-        notify(err instanceof Error ? err.message : "Windows command failed");
-      });
-  }
-
   function openCardContextMenu(
     e: ReactMouseEvent,
     target:
@@ -2829,108 +2739,16 @@ export function App() {
     e.preventDefault();
     e.stopPropagation();
 
-    // Shift+Right-Click always opens the raw classic Win32 shell menu
+    // Shift+Right-Click opens the standard native Win32 shell menu immediately
     if (e.shiftKey && targetEntries.length > 0) {
       void handleOpenClassicShellMenu(targetEntries);
       return;
     }
 
-    // Release any previous COM session before opening the new menu
-    shellMenuReqSeqRef.current += 1;
-    const reqSeq = shellMenuReqSeqRef.current;
-    const prevSession = shellMenuSessionRef.current;
-    if (prevSession !== null) {
-      shellMenuSessionRef.current = null;
-      void backend.closeShellMenu(prevSession);
-    }
-
     setContextMenu({ x: e.clientX, y: e.clientY, target });
-
-    const menuMode = settings.contextMenuMode ?? "unified";
-    const isSingleStickyNote =
-      targetEntries.length === 1 && targetEntries[0].kind === "note";
-
-    if (menuMode !== "unified" || targetEntries.length === 0 || isSingleStickyNote) {
-      setShellMenuState(null);
-      return;
-    }
-
-    setShellMenuState({
-      sessionId: null,
-      items: [],
-      loading: true,
-      error: null,
-    });
-
-    void backend
-      .queryShellMenu(targetEntries)
-      .then((snapshot) => {
-        if (shellMenuReqSeqRef.current !== reqSeq) {
-          // Menu closed or replaced while querying — free the stale session immediately
-          void backend.closeShellMenu(snapshot.sessionId);
-          return;
-        }
-        shellMenuSessionRef.current = snapshot.sessionId;
-        setShellMenuState({
-          sessionId: snapshot.sessionId,
-          items: snapshot.items,
-          loading: false,
-          error: null,
-        });
-      })
-      .catch((err) => {
-        if (shellMenuReqSeqRef.current !== reqSeq) return;
-        setShellMenuState({
-          sessionId: null,
-          items: [],
-          loading: false,
-          error: err instanceof Error ? err.message : "Could not load Windows options",
-        });
-      });
   }
 
-  function buildShellRows(
-    items: ShellMenuItem[],
-    sessionId: number,
-    primaryEntry: FileEntry,
-    canRenameInline: boolean,
-    prefix = "sh"
-  ): ContextMenuRow[] {
-    return items.map((item, idx) => {
-      if (item.isSeparator) {
-        return { kind: "divider", id: `${prefix}-sep-${idx}-${item.id}` };
-      }
-      if (item.children.length > 0) {
-        return {
-          kind: "item",
-          id: `${prefix}-sub-${idx}-${item.id}`,
-          label: item.label,
-          iconDataUrl: item.iconDataUrl,
-          bold: item.isDefault,
-          disabled: item.disabled,
-          children: buildShellRows(
-            item.children,
-            sessionId,
-            primaryEntry,
-            canRenameInline,
-            `${prefix}-${idx}`
-          ),
-        };
-      }
-      return {
-        kind: "item",
-        id: `${prefix}-cmd-${idx}-${item.id}`,
-        label: item.label,
-        iconDataUrl: item.iconDataUrl,
-        bold: item.isDefault,
-        disabled: item.disabled,
-        onSelect: () =>
-          handleInvokeShellItem(sessionId, item, primaryEntry, canRenameInline),
-      };
-    });
-  }
-
-  function buildQuickActionBar(
+  function buildCardQuickActionBar(
     primaryEntry: FileEntry,
     targetEntries: FileEntry[],
     hasMulti: boolean
@@ -2983,64 +2801,94 @@ export function App() {
     };
   }
 
-  function buildUnifiedShellSection(
-    primaryEntry: FileEntry,
-    hasMulti: boolean
+  function buildSendToFolderRows(
+    targetEntries: FileEntry[],
+    countSuffix: string,
+    stack?: StackData
   ): ContextMenuRow[] {
-    const canRenameInline = !hasMulti && primaryEntry.kind !== "note";
+    const rows: ContextMenuRow[] = [];
 
-    if (shellMenuState?.loading) {
-      return [
+    if (settings.pinnedCabinets.length > 0) {
+      rows.push({ kind: "section", id: "sec-cabs", label: "Pinned Cabinets" });
+      for (const cab of settings.pinnedCabinets) {
+        rows.push({
+          kind: "item",
+          id: `send-cab-${cab.id}`,
+          label: cab.label,
+          dotColor: cab.color,
+          disabled: targetEntries.length === 0,
+          onSelect: () =>
+            void handleTransferEntries(
+              targetEntries,
+              cab.path,
+              "move",
+              null,
+              stack?.id ?? null
+            ),
+        });
+      }
+      rows.push({ kind: "divider", id: "d-after-cabs" });
+    }
+
+    if (stack) {
+      rows.push(
         {
           kind: "item",
-          id: "shell-loading",
-          label: "Loading Windows options…",
-          muted: true,
-          disabled: true,
+          id: "move-stack-flat",
+          label: "Move Files to Folder…",
+          disabled: targetEntries.length === 0,
+          onSelect: () =>
+            void handlePickFolderAndTransfer(targetEntries, "move", null, stack.id),
         },
-      ];
+        {
+          kind: "item",
+          id: "move-stack-as-folder",
+          label: `Move as "${stack.label}\\" Folder…`,
+          disabled: targetEntries.length === 0,
+          onSelect: () =>
+            void handlePickFolderAndTransfer(
+              targetEntries,
+              "move",
+              stack.label,
+              stack.id
+            ),
+        },
+        {
+          kind: "item",
+          id: "move-stack-subfolder",
+          label: "Move to Desktop Subfolder…",
+          disabled: targetEntries.length === 0,
+          onSelect: async () => {
+            const names = stack.members
+              .map((m) => entryMap.get(m.cardId)?.fileName)
+              .filter((n): n is string => Boolean(n));
+            notify(
+              await backend.moveStackToSubfolder(deskInfo!.deskId, stack.label, names)
+            );
+          },
+        }
+      );
+    } else {
+      rows.push(
+        {
+          kind: "item",
+          id: "move-to-folder",
+          label: `Move${countSuffix} to Folder…`,
+          onSelect: () => void handlePickFolderAndTransfer(targetEntries, "move"),
+        },
+        {
+          kind: "item",
+          id: "copy-to-folder",
+          label: `Copy${countSuffix} to Folder…`,
+          onSelect: () => void handlePickFolderAndTransfer(targetEntries, "copy"),
+        }
+      );
     }
 
-    if (shellMenuState && shellMenuState.sessionId !== null) {
-      const filtered = filterShellMenuItems(shellMenuState.items, true);
-      if (filtered.length > 0) {
-        return buildShellRows(
-          filtered,
-          shellMenuState.sessionId,
-          primaryEntry,
-          canRenameInline
-        );
-      }
-    }
-
-    // Graceful fallback if Shell returned nothing or errored
-    return [
-      {
-        kind: "item",
-        id: "fallback-open",
-        label:
-          primaryEntry.kind === "folder"
-            ? "Open in File Explorer"
-            : primaryEntry.kind === "note"
-              ? "Edit Note"
-              : "Open",
-        bold: true,
-        disabled: hasMulti,
-        onSelect: () => void handleOpenEntry(primaryEntry),
-      },
-      {
-        kind: "item",
-        id: "fallback-reveal",
-        label: "Show in File Explorer",
-        disabled: hasMulti,
-        onSelect: () => void handleRevealInExplorer(primaryEntry),
-      },
-    ];
+    return rows;
   }
 
   function buildContextMenuRows(menu: ContextMenuState): ContextMenuRow[] {
-    const useUnifiedShell = (settings.contextMenuMode ?? "unified") === "unified";
-
     if (menu.target.kind === "stack-member") {
       const { stackId, cardId } = menu.target;
       const entry = entryMap.get(cardId);
@@ -3200,72 +3048,11 @@ export function App() {
             },
           ];
 
-      if (useUnifiedShell && !(targetEntries.length === 1 && entry.kind === "note")) {
-        return [
-          buildQuickActionBar(entry, targetEntries, hasMulti),
-          { kind: "divider", id: "d-after-qb" },
-          ...buildUnifiedShellSection(entry, hasMulti),
-          { kind: "divider", id: "d-desk-section" },
-          { kind: "section", id: "sec-desk", label: "Desk" },
-          {
-            kind: "item",
-            id: "detach",
-            label: `Remove${countSuffix} from "${stack.label}"`,
-            icon: <ArrowUpToLine size={14} />,
-            onSelect: handleDetachMember,
-          },
-          {
-            kind: "item",
-            id: "transfer-sub",
-            label: `Move / Copy${countSuffix} to Folder`,
-            icon: <FolderInput size={14} />,
-            children: [
-              {
-                kind: "item",
-                id: "move-to-folder-member",
-                label: `Move${countSuffix} to Folder…`,
-                onSelect: () => void handlePickFolderAndTransfer(targetEntries, "move"),
-              },
-              {
-                kind: "item",
-                id: "copy-to-folder-member",
-                label: `Copy${countSuffix} to Folder…`,
-                onSelect: () => void handlePickFolderAndTransfer(targetEntries, "copy"),
-              },
-            ],
-          },
-          {
-            kind: "item",
-            id: "stack-order-sub",
-            label: "Stack Order",
-            icon: <Layers size={14} />,
-            children: stackOrderRows,
-          },
-          {
-            kind: "item",
-            id: "classic-win-member",
-            label: "Classic Windows Menu…",
-            shortcut: "Shift+RClick",
-            icon: <Monitor size={14} />,
-            onSelect: () => void handleOpenClassicShellMenu(targetEntries),
-          },
-        ];
-      }
-
-      const zRows: ContextMenuRow[] = [
-        { kind: "divider", id: "d1" },
-        ...stackOrderRows,
-      ];
-
-      return [
-        {
-          kind: "item",
-          id: "peek",
-          label: "Peek",
-          shortcut: "Space",
-          disabled: hasMulti,
-          onSelect: () => setPeekCardId(cardId),
-        },
+      const isSingleStickyNote = targetEntries.length === 1 && entry.kind === "note";
+      const rows: ContextMenuRow[] = [
+        buildCardQuickActionBar(entry, targetEntries, hasMulti),
+        { kind: "divider", id: "d-after-qb" },
+        { kind: "section", id: "sec-file", label: "File" },
         {
           kind: "item",
           id: "open",
@@ -3275,16 +3062,10 @@ export function App() {
               : entry.kind === "note"
                 ? "Edit Note"
                 : "Open",
+          bold: true,
+          shortcut: "Enter",
           disabled: hasMulti,
           onSelect: () => void handleOpenEntry(entry),
-        },
-        {
-          kind: "item",
-          id: "rename-member",
-          label: "Rename",
-          shortcut: "F2",
-          disabled: hasMulti || entry.kind === "note",
-          onSelect: () => setRenamingCardId(entry.id),
         },
         {
           kind: "item",
@@ -3293,35 +3074,8 @@ export function App() {
           disabled: hasMulti,
           onSelect: () => void handleRevealInExplorer(entry),
         },
-        { kind: "divider", id: "d-ops" },
-        {
-          kind: "item",
-          id: "copy-member",
-          label: `Copy${countSuffix}`,
-          shortcut: "Ctrl+C",
-          onSelect: () => void handleCopyOrCutSelected(false, targetEntries),
-        },
-        {
-          kind: "item",
-          id: "cut-member",
-          label: `Cut${countSuffix}`,
-          shortcut: "Ctrl+X",
-          onSelect: () => void handleCopyOrCutSelected(true, targetEntries),
-        },
-        {
-          kind: "item",
-          id: "move-to-folder-member",
-          label: `Move${countSuffix} to Folder…`,
-          onSelect: () => void handlePickFolderAndTransfer(targetEntries, "move"),
-        },
-        {
-          kind: "item",
-          id: "copy-to-folder-member",
-          label: `Copy${countSuffix} to Folder…`,
-          onSelect: () => void handlePickFolderAndTransfer(targetEntries, "copy"),
-        },
-        ...zRows,
-        { kind: "divider", id: "d2" },
+        { kind: "divider", id: "d-stack-sec" },
+        { kind: "section", id: "sec-stack", label: "Stack" },
         {
           kind: "item",
           id: "detach",
@@ -3330,20 +3084,33 @@ export function App() {
         },
         {
           kind: "item",
-          id: "classic-win-member-desk",
-          label: "Classic Windows Menu…",
-          shortcut: "Shift+RClick",
-          onSelect: () => void handleOpenClassicShellMenu(targetEntries),
+          id: "send-folder-member",
+          label: `Send${countSuffix} to Folder…`,
+          children: buildSendToFolderRows(targetEntries, countSuffix),
         },
         {
           kind: "item",
-          id: "trash",
-          label: `Move${countSuffix} to Recycle Bin`,
-          shortcut: "Del",
-          danger: true,
-          onSelect: () => void handleTrashCards(targetEntries),
+          id: "stack-order-sub",
+          label: "Stack Order",
+          children: stackOrderRows,
         },
       ];
+
+      if (!isSingleStickyNote) {
+        rows.push(
+          { kind: "divider", id: "d-win" },
+          {
+            kind: "item",
+            id: "win-menu-member",
+            label: "Windows Menu…",
+            shortcut: "Shift+RC",
+            subtle: true,
+            onSelect: () => void handleOpenClassicShellMenu(targetEntries),
+          }
+        );
+      }
+
+      return rows;
     }
 
     if (menu.target.kind === "stack") {
@@ -3351,17 +3118,71 @@ export function App() {
       const stack = metadata!.stacks.find((s) => s.id === stackId);
       if (!stack) return [];
       const bounds = getZPositionBounds(metadata!, { kind: "stack", id: stackId });
-      const curMode = getStackViewMode(stack);
-      const modeLabel = (mode: StackViewMode, title: string) =>
-        curMode === mode ? `✓ ${title}` : title;
+      const stackEntries = stack.members
+        .map((m) => entryMap.get(m.cardId))
+        .filter((e): e is FileEntry => Boolean(e));
 
+      const stackQuickBar: ContextMenuQuickBar = {
+        kind: "quickbar",
+        id: "stack-quickbar",
+        actions: [
+          {
+            id: "sqb-tab",
+            label: "Tab",
+            title: "Open in Tab (Enter)",
+            icon: <AppWindow size={15} />,
+            primary: true,
+            onSelect: () => openStackTab(stackId),
+          },
+          {
+            id: "sqb-copy",
+            label: "Copy",
+            title: `Copy Stack Files (${stackEntries.length})`,
+            icon: <Copy size={15} />,
+            disabled: stackEntries.length === 0,
+            onSelect: () => void handleCopyOrCutSelected(false, stackEntries),
+          },
+          {
+            id: "sqb-cut",
+            label: "Cut",
+            title: `Cut Stack Files (${stackEntries.length})`,
+            icon: <Scissors size={15} />,
+            disabled: stackEntries.length === 0,
+            onSelect: () => void handleCopyOrCutSelected(true, stackEntries),
+          },
+          {
+            id: "sqb-rename",
+            label: "Rename",
+            title: "Rename Stack (F2)",
+            icon: <Pencil size={15} />,
+            onSelect: () => {
+              setFocusedStackId(stackId);
+              setEditingStackId(stackId);
+            },
+          },
+          {
+            id: "sqb-ungroup",
+            label: "Ungroup",
+            title: "Ungroup Stack",
+            icon: <Ungroup size={15} />,
+            danger: true,
+            onSelect: () => {
+              closeStackTab(stackId);
+              commitMetadata((m) =>
+                ungroupStack(m, stackId, viewportRef.current, dimsRef.current)
+              );
+              if (focusedStackId === stackId) setFocusedStackId(null);
+              notify(`Ungrouped "${stack.label}"`);
+            },
+          },
+        ],
+      };
+
+      // De-duplicated Stack menu: Focus Bar already handles View Mode, Color, Snooze, Previews
       return [
-        {
-          kind: "item",
-          id: "open-tab",
-          label: "Open in Tab",
-          onSelect: () => openStackTab(stackId),
-        },
+        stackQuickBar,
+        { kind: "divider", id: "d-stack-qb" },
+        { kind: "section", id: "sec-stack-cards", label: "Cards" },
         {
           kind: "item",
           id: "browse-cards",
@@ -3379,171 +3200,65 @@ export function App() {
           disabled: stack.members.length <= 1,
           onSelect: () => handleCycleStackCard(stackId, "next"),
         },
+        { kind: "divider", id: "d-stack-org" },
+        { kind: "section", id: "sec-stack-org", label: "Organize" },
         {
           kind: "item",
-          id: "rename",
-          label: "Rename Stack",
-          onSelect: () => {
-            setFocusedStackId(stackId);
-            setEditingStackId(stackId);
-          },
-        },
-        { kind: "divider", id: "d-view" },
-        {
-          kind: "item",
-          id: "view-stacked",
-          label: modeLabel("stacked", "Stacked View (Paper Pile)"),
-          onSelect: () => {
-            commitMetadata((m) => setStackViewMode(m, stackId, "stacked"));
-            notify(`"${stack.label}" → Stacked view`);
-          },
+          id: "send-stack-folder",
+          label: "Send Stack to Folder…",
+          disabled: stackEntries.length === 0,
+          children: buildSendToFolderRows(stackEntries, "", stack),
         },
         {
           kind: "item",
-          id: "view-loose",
-          label: modeLabel("loose", "Loose Stack View"),
-          onSelect: () => {
-            commitMetadata((m) => setStackViewMode(m, stackId, "loose"));
-            notify(`"${stack.label}" → Loose stack`);
-          },
-        },
-        {
-          kind: "item",
-          id: "view-fanned",
-          label: modeLabel("fanned", "Fanned View (Cascade)"),
-          onSelect: () => {
-            commitMetadata((m) => setStackViewMode(m, stackId, "fanned"));
-            notify(`"${stack.label}" → Fanned view`);
-          },
-        },
-        { kind: "divider", id: "d-view-end" },
-        {
-          kind: "item",
-          id: "snooze",
-          label: "Snooze Stack…",
-          onSelect: () => setSnoozePickerStackId(stackId),
-        },
-        {
-          kind: "item",
-          id: "previews",
-          label: stack.hidePreviews ? "Show Stack Previews" : "Hide Stack Previews",
-          onSelect: () => commitMetadata((m) => toggleStackPreviews(m, stackId)),
-        },
-        { kind: "divider", id: "d1" },
-        {
-          kind: "item",
-          id: "z-front",
-          label: "Bring to Front",
-          shortcut: "Ctrl+]",
-          disabled: bounds.isFront,
-          onSelect: () =>
-            commitMetadata((m) =>
-              reorderDeskObjectZ(m, { kind: "stack", id: stackId }, "front")
-            ),
-        },
-        {
-          kind: "item",
-          id: "z-fwd",
-          label: "Bring Forward",
-          shortcut: "]",
-          disabled: bounds.isFront,
-          onSelect: () =>
-            commitMetadata((m) =>
-              reorderDeskObjectZ(m, { kind: "stack", id: stackId }, "forward")
-            ),
-        },
-        {
-          kind: "item",
-          id: "z-bwd",
-          label: "Send Backward",
-          shortcut: "[",
-          disabled: bounds.isBack,
-          onSelect: () =>
-            commitMetadata((m) =>
-              reorderDeskObjectZ(m, { kind: "stack", id: stackId }, "backward")
-            ),
-        },
-        {
-          kind: "item",
-          id: "z-back",
-          label: "Send to Back",
-          shortcut: "Ctrl+[",
-          disabled: bounds.isBack,
-          onSelect: () =>
-            commitMetadata((m) =>
-              reorderDeskObjectZ(m, { kind: "stack", id: stackId }, "back")
-            ),
-        },
-        { kind: "divider", id: "d2" },
-        {
-          kind: "item",
-          id: "copy-stack",
-          label: `Copy Stack Files (${stack.members.length})`,
-          shortcut: "Ctrl+C",
-          onSelect: () => {
-            const items = stack.members
-              .map((m) => entryMap.get(m.cardId))
-              .filter((e): e is FileEntry => Boolean(e));
-            void handleCopyOrCutSelected(false, items);
-          },
-        },
-        {
-          kind: "item",
-          id: "cut-stack",
-          label: `Cut Stack Files (${stack.members.length})`,
-          shortcut: "Ctrl+X",
-          onSelect: () => {
-            const items = stack.members
-              .map((m) => entryMap.get(m.cardId))
-              .filter((e): e is FileEntry => Boolean(e));
-            void handleCopyOrCutSelected(true, items);
-          },
-        },
-        {
-          kind: "item",
-          id: "move-stack-flat",
-          label: "Move Stack Files to Folder…",
-          onSelect: () => {
-            const items = stack.members
-              .map((m) => entryMap.get(m.cardId))
-              .filter((e): e is FileEntry => Boolean(e));
-            void handlePickFolderAndTransfer(items, "move", null, stack.id);
-          },
-        },
-        {
-          kind: "item",
-          id: "move-stack-as-folder",
-          label: `Move as "${stack.label}\\" Folder to…`,
-          onSelect: () => {
-            const items = stack.members
-              .map((m) => entryMap.get(m.cardId))
-              .filter((e): e is FileEntry => Boolean(e));
-            void handlePickFolderAndTransfer(items, "move", stack.label, stack.id);
-          },
-        },
-        {
-          kind: "item",
-          id: "subfolder",
-          label: "Move to Desktop Subfolder…",
-          onSelect: async () => {
-            const names = stack.members
-              .map((m) => entryMap.get(m.cardId)?.fileName)
-              .filter((n): n is string => Boolean(n));
-            notify(await backend.moveStackToSubfolder(deskInfo!.deskId, stack.label, names));
-          },
-        },
-        {
-          kind: "item",
-          id: "ungroup",
-          label: "Ungroup Stack",
-          onSelect: () => {
-            closeStackTab(stackId);
-            commitMetadata((m) =>
-              ungroupStack(m, stackId, viewportRef.current, dimsRef.current)
-            );
-            if (focusedStackId === stackId) setFocusedStackId(null);
-            notify(`Ungrouped "${stack.label}"`);
-          },
+          id: "stack-layer-sub",
+          label: "Arrange Layer",
+          children: [
+            {
+              kind: "item",
+              id: "z-front",
+              label: "Bring to Front",
+              shortcut: "Ctrl+]",
+              disabled: bounds.isFront,
+              onSelect: () =>
+                commitMetadata((m) =>
+                  reorderDeskObjectZ(m, { kind: "stack", id: stackId }, "front")
+                ),
+            },
+            {
+              kind: "item",
+              id: "z-fwd",
+              label: "Bring Forward",
+              shortcut: "]",
+              disabled: bounds.isFront,
+              onSelect: () =>
+                commitMetadata((m) =>
+                  reorderDeskObjectZ(m, { kind: "stack", id: stackId }, "forward")
+                ),
+            },
+            {
+              kind: "item",
+              id: "z-bwd",
+              label: "Send Backward",
+              shortcut: "[",
+              disabled: bounds.isBack,
+              onSelect: () =>
+                commitMetadata((m) =>
+                  reorderDeskObjectZ(m, { kind: "stack", id: stackId }, "backward")
+                ),
+            },
+            {
+              kind: "item",
+              id: "z-back",
+              label: "Send to Back",
+              shortcut: "Ctrl+[",
+              disabled: bounds.isBack,
+              onSelect: () =>
+                commitMetadata((m) =>
+                  reorderDeskObjectZ(m, { kind: "stack", id: stackId }, "back")
+                ),
+            },
+          ],
         },
       ];
     }
@@ -3561,6 +3276,7 @@ export function App() {
             .filter((item): item is FileEntry => Boolean(item))
         : [entry];
       const countSuffix = targetEntries.length > 1 ? ` (${targetEntries.length})` : "";
+      const isSingleStickyNote = targetEntries.length === 1 && entry.kind === "note";
 
       const handleTuckToDrawer = () => {
         const ids = canGroupMulti ? Array.from(selectedMulti) : [cardId];
@@ -3629,86 +3345,10 @@ export function App() {
         },
       ];
 
-      if (useUnifiedShell && !(targetEntries.length === 1 && entry.kind === "note")) {
-        const deskSectionRows: ContextMenuRow[] = [
-          { kind: "divider", id: "d-desk-section" },
-          { kind: "section", id: "sec-desk", label: "Desk" },
-        ];
-
-        if (canGroupMulti) {
-          deskSectionRows.push({
-            kind: "item",
-            id: "group-multi",
-            label: `Group Selected (${selectedMulti.size}) into Stack`,
-            shortcut: "G",
-            icon: <Layers size={14} />,
-            onSelect: handleGroupSelected,
-          });
-        }
-
-        deskSectionRows.push(
-          {
-            kind: "item",
-            id: "tuck-drawer",
-            label: canGroupMulti
-              ? `Move Selected (${selectedMulti.size}) to Drawer`
-              : "Move to Unsorted Drawer",
-            icon: <Inbox size={14} />,
-            onSelect: handleTuckToDrawer,
-          },
-          {
-            kind: "item",
-            id: "transfer-sub-card",
-            label: `Move / Copy${countSuffix} to Folder`,
-            icon: <FolderInput size={14} />,
-            children: [
-              {
-                kind: "item",
-                id: "move-folder-card",
-                label: `Move${countSuffix} to Folder…`,
-                onSelect: () => void handlePickFolderAndTransfer(targetEntries, "move"),
-              },
-              {
-                kind: "item",
-                id: "copy-folder-card",
-                label: `Copy${countSuffix} to Folder…`,
-                onSelect: () => void handlePickFolderAndTransfer(targetEntries, "copy"),
-              },
-            ],
-          },
-          {
-            kind: "item",
-            id: "layer-preview-sub",
-            label: "Layer & Preview",
-            icon: <Layers size={14} />,
-            children: layerAndPreviewRows,
-          },
-          {
-            kind: "item",
-            id: "classic-win-card",
-            label: "Classic Windows Menu…",
-            shortcut: "Shift+RClick",
-            icon: <Monitor size={14} />,
-            onSelect: () => void handleOpenClassicShellMenu(targetEntries),
-          }
-        );
-
-        return [
-          buildQuickActionBar(entry, targetEntries, canGroupMulti),
-          { kind: "divider", id: "d-after-qb" },
-          ...buildUnifiedShellSection(entry, canGroupMulti),
-          ...deskSectionRows,
-        ];
-      }
-
-      return [
-        {
-          kind: "item",
-          id: "peek",
-          label: "Peek",
-          shortcut: "Space",
-          onSelect: () => setPeekCardId(cardId),
-        },
+      const rows: ContextMenuRow[] = [
+        buildCardQuickActionBar(entry, targetEntries, canGroupMulti),
+        { kind: "divider", id: "d-after-qb" },
+        { kind: "section", id: "sec-file", label: "File" },
         {
           kind: "item",
           id: "open",
@@ -3718,136 +3358,70 @@ export function App() {
               : entry.kind === "note"
                 ? "Edit Note"
                 : "Open",
+          bold: true,
+          shortcut: "Enter",
+          disabled: canGroupMulti,
           onSelect: () => void handleOpenEntry(entry),
-        },
-        {
-          kind: "item",
-          id: "rename-card",
-          label: "Rename",
-          shortcut: "F2",
-          disabled: canGroupMulti || entry.kind === "note",
-          onSelect: () => setRenamingCardId(entry.id),
         },
         {
           kind: "item",
           id: "reveal-card",
           label: "Show in File Explorer",
+          disabled: canGroupMulti,
           onSelect: () => void handleRevealInExplorer(entry),
         },
-        { kind: "divider", id: "d-file-ops" },
-        {
-          kind: "item",
-          id: "copy-card",
-          label: `Copy${countSuffix}`,
-          shortcut: "Ctrl+C",
-          onSelect: () => void handleCopyOrCutSelected(false, targetEntries),
-        },
-        {
-          kind: "item",
-          id: "cut-card",
-          label: `Cut${countSuffix}`,
-          shortcut: "Ctrl+X",
-          onSelect: () => void handleCopyOrCutSelected(true, targetEntries),
-        },
-        {
-          kind: "item",
-          id: "move-folder-card",
-          label: `Move${countSuffix} to Folder…`,
-          onSelect: () => void handlePickFolderAndTransfer(targetEntries, "move"),
-        },
-        {
-          kind: "item",
-          id: "copy-folder-card",
-          label: `Copy${countSuffix} to Folder…`,
-          onSelect: () => void handlePickFolderAndTransfer(targetEntries, "copy"),
-        },
         { kind: "divider", id: "d-organize" },
-        {
+        { kind: "section", id: "sec-organize", label: "Organize" },
+      ];
+
+      if (canGroupMulti) {
+        rows.push({
           kind: "item",
           id: "group-multi",
           label: `Group Selected (${selectedMulti.size}) into Stack`,
           shortcut: "G",
-          disabled: !canGroupMulti,
           onSelect: handleGroupSelected,
-        },
-        {
-          kind: "item",
-          id: "toggle-preview",
-          label: layout.hidePreview ? "Show Preview" : "Hide Preview",
-          disabled: entry.kind === "folder",
-          onSelect: () => commitMetadata((m) => toggleLooseCardPreview(m, cardId)),
-        },
+        });
+      }
+
+      rows.push(
         {
           kind: "item",
           id: "tuck-drawer",
-          label:
-            canGroupMulti
-              ? `Move Selected (${selectedMulti.size}) to Drawer`
-              : "Move to Unsorted Drawer",
+          label: canGroupMulti
+            ? `Move Selected (${selectedMulti.size}) to Drawer`
+            : "Move to Unsorted Drawer",
           onSelect: handleTuckToDrawer,
         },
-        { kind: "divider", id: "d1" },
         {
           kind: "item",
-          id: "z-front",
-          label: "Bring to Front",
-          shortcut: "Ctrl+]",
-          disabled: bounds.isFront,
-          onSelect: () =>
-            commitMetadata((m) =>
-              reorderDeskObjectZ(m, { kind: "card", id: cardId }, "front")
-            ),
+          id: "send-folder-card",
+          label: `Send${countSuffix} to Folder…`,
+          children: buildSendToFolderRows(targetEntries, countSuffix),
         },
         {
           kind: "item",
-          id: "z-fwd",
-          label: "Bring Forward",
-          shortcut: "]",
-          disabled: bounds.isFront,
-          onSelect: () =>
-            commitMetadata((m) =>
-              reorderDeskObjectZ(m, { kind: "card", id: cardId }, "forward")
-            ),
-        },
-        {
-          kind: "item",
-          id: "z-bwd",
-          label: "Send Backward",
-          shortcut: "[",
-          disabled: bounds.isBack,
-          onSelect: () =>
-            commitMetadata((m) =>
-              reorderDeskObjectZ(m, { kind: "card", id: cardId }, "backward")
-            ),
-        },
-        {
-          kind: "item",
-          id: "z-back",
-          label: "Send to Back",
-          shortcut: "Ctrl+[",
-          disabled: bounds.isBack,
-          onSelect: () =>
-            commitMetadata((m) =>
-              reorderDeskObjectZ(m, { kind: "card", id: cardId }, "back")
-            ),
-        },
-        { kind: "divider", id: "d2" },
-        {
-          kind: "item",
-          id: "classic-win-card-desk",
-          label: "Classic Windows Menu…",
-          shortcut: "Shift+RClick",
-          onSelect: () => void handleOpenClassicShellMenu(targetEntries),
-        },
-        {
-          kind: "item",
-          id: "trash",
-          label: `Move${countSuffix} to Recycle Bin`,
-          shortcut: "Del",
-          danger: true,
-          onSelect: () => void handleTrashCards(targetEntries),
-        },
-      ];
+          id: "layer-preview-sub",
+          label: "Layer & Preview",
+          children: layerAndPreviewRows,
+        }
+      );
+
+      if (!isSingleStickyNote) {
+        rows.push(
+          { kind: "divider", id: "d-win" },
+          {
+            kind: "item",
+            id: "win-menu-card",
+            label: "Windows Menu…",
+            shortcut: "Shift+RC",
+            subtle: true,
+            onSelect: () => void handleOpenClassicShellMenu(targetEntries),
+          }
+        );
+      }
+
+      return rows;
     }
 
     // Stack-Tab-specific canvas context menu (distinct from the main Desk menu!)
@@ -3856,6 +3430,7 @@ export function App() {
         .map((m) => entryMap.get(m.cardId))
         .filter((item): item is FileEntry => Boolean(item));
       return [
+        { kind: "section", id: "sec-tab-space", label: "Stack Tab" },
         {
           kind: "item",
           id: "tab-new-note",
@@ -3865,7 +3440,7 @@ export function App() {
         {
           kind: "item",
           id: "tab-select-all",
-          label: `Select All in Stack (${activeStackTab.members.length})`,
+          label: `Select All (${activeStackTab.members.length})`,
           shortcut: "Ctrl+A",
           disabled: activeStackTab.members.length === 0,
           onSelect: () => {
@@ -3885,7 +3460,23 @@ export function App() {
             notify(`Arranged "${activeStackTab.label}" in a grid`);
           },
         },
-        { kind: "divider", id: "d-tab-1" },
+        { kind: "divider", id: "d-tab-files" },
+        { kind: "section", id: "sec-tab-files", label: "Stack" },
+        {
+          kind: "item",
+          id: "tab-copy-all",
+          label: `Copy All Files (${stackEntries.length})`,
+          shortcut: "Ctrl+C",
+          disabled: stackEntries.length === 0,
+          onSelect: () => void handleCopyOrCutSelected(false, stackEntries),
+        },
+        {
+          kind: "item",
+          id: "tab-send-folder",
+          label: "Send Stack to Folder…",
+          disabled: stackEntries.length === 0,
+          children: buildSendToFolderRows(stackEntries, "", activeStackTab),
+        },
         {
           kind: "item",
           id: "tab-snooze",
@@ -3899,37 +3490,8 @@ export function App() {
           onSelect: () =>
             commitMetadata((m) => toggleStackPreviews(m, activeStackTab.id)),
         },
-        { kind: "divider", id: "d-tab-2" },
-        {
-          kind: "item",
-          id: "tab-copy-all",
-          label: `Copy All Stack Files (${stackEntries.length})`,
-          shortcut: "Ctrl+C",
-          disabled: stackEntries.length === 0,
-          onSelect: () => void handleCopyOrCutSelected(false, stackEntries),
-        },
-        {
-          kind: "item",
-          id: "tab-move-flat",
-          label: "Move Stack Files to Folder…",
-          disabled: stackEntries.length === 0,
-          onSelect: () =>
-            void handlePickFolderAndTransfer(stackEntries, "move", null, activeStackTab.id),
-        },
-        {
-          kind: "item",
-          id: "tab-move-folder",
-          label: `Move as "${activeStackTab.label}\\" Folder to…`,
-          disabled: stackEntries.length === 0,
-          onSelect: () =>
-            void handlePickFolderAndTransfer(
-              stackEntries,
-              "move",
-              activeStackTab.label,
-              activeStackTab.id
-            ),
-        },
-        { kind: "divider", id: "d-tab-3" },
+        { kind: "divider", id: "d-tab-edit" },
+        { kind: "section", id: "sec-tab-edit", label: "Edit" },
         {
           kind: "item",
           id: "tab-undo",
@@ -3951,6 +3513,7 @@ export function App() {
           kind: "item",
           id: "tab-ungroup",
           label: "Ungroup Stack Back to Desk",
+          danger: true,
           onSelect: () => {
             const id = activeStackTab.id;
             const label = activeStackTab.label;
@@ -3974,6 +3537,7 @@ export function App() {
     }
 
     return [
+      { kind: "section", id: "sec-desk-actions", label: "Desk" },
       {
         kind: "item",
         id: "new-note",
@@ -3998,6 +3562,7 @@ export function App() {
         },
       },
       { kind: "divider", id: "d-desk-0" },
+      { kind: "section", id: "sec-desk-org", label: "Organize" },
       {
         kind: "item",
         id: "group-sel",
@@ -4028,6 +3593,7 @@ export function App() {
         onSelect: () => setAiOrganizeOpen(true),
       },
       { kind: "divider", id: "d1" },
+      { kind: "section", id: "sec-desk-edit", label: "Edit" },
       {
         kind: "item",
         id: "undo",
@@ -4250,7 +3816,6 @@ export function App() {
         onPointerDown={handleCanvasPointerDown}
         onContextMenu={(e: ReactMouseEvent<HTMLElement>) => {
           e.preventDefault();
-          clearShellMenuSession();
           setContextMenu({ x: e.clientX, y: e.clientY, target: { kind: "desk" } });
         }}
       >
@@ -4531,7 +4096,6 @@ export function App() {
                   onStackContextMenu={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    clearShellMenuSession();
                     setFocusedStackId(stack.id);
                     setContextMenu({
                       x: e.clientX,

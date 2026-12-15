@@ -38,7 +38,9 @@ export interface ContextMenuEntry {
   shortcut?: string;
   icon?: ReactNode;
   iconDataUrl?: string | null;
+  dotColor?: string;
   bold?: boolean;
+  subtle?: boolean;
   muted?: boolean;
   disabled?: boolean;
   danger?: boolean;
@@ -189,7 +191,9 @@ function MenuRowsList({
             aria-expanded={hasChildren ? isSubOpen : undefined}
             className={`context-menu-item${row.danger ? " is-danger" : ""}${
               row.bold ? " is-bold" : ""
-            }${row.muted ? " is-muted" : ""}${isSubOpen ? " is-sub-open" : ""}`}
+            }${row.subtle ? " is-subtle" : ""}${row.muted ? " is-muted" : ""}${
+              isSubOpen ? " is-sub-open" : ""
+            }`}
             disabled={row.disabled}
             onMouseEnter={(e) => {
               cancelCloseTimer();
@@ -218,7 +222,13 @@ function MenuRowsList({
             }}
           >
             <span className="context-menu-item-left">
-              {hasAnyIcon && (
+              {row.dotColor ? (
+                <span
+                  className="context-menu-dot"
+                  style={{ background: row.dotColor }}
+                  aria-hidden="true"
+                />
+              ) : hasAnyIcon ? (
                 <span className="context-menu-icon" aria-hidden="true">
                   {row.iconDataUrl ? (
                     <img
@@ -231,7 +241,7 @@ function MenuRowsList({
                     row.icon ?? null
                   )}
                 </span>
-              )}
+              ) : null}
               <span className="context-menu-label">{row.label}</span>
             </span>
 

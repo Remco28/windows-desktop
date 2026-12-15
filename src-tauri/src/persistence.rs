@@ -19,7 +19,7 @@ fn default_card_density() -> String {
 }
 
 fn default_context_menu_mode() -> String {
-    "unified".to_string()
+    "desk".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
