@@ -5,9 +5,10 @@ dist-ssr/
 *.local
 src-tauri/target/
 
-# Local agent symlinks
+# Local agent symlinks & offline explorations
 .agents/
 .claude/
+explorations/
 
 # OS & editor files
 .DS_Store
