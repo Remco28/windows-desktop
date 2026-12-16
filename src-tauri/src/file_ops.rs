@@ -230,23 +230,40 @@ pub fn undo_move_records(records: &[TransferRecord]) -> Result<usize, String> {
     Ok(restored)
 }
 
-pub fn rename_desk_entry(root: &Path, old_relative: &str, new_name_raw: &str) -> Result<String, String> {
+pub fn rename_desk_entry(
+    root: &Path,
+    old_relative: &str,
+    new_name_raw: &str,
+) -> Result<(String, String), String> {
     if old_relative.contains("..") || Path::new(old_relative).is_absolute() {
         return Err("Invalid source path".to_string());
     }
+    let normalized = old_relative.replace('\\', "/");
     let clean_name = sanitize_name(new_name_raw);
-    if clean_name == old_relative {
-        return Ok(clean_name);
-    }
-    let src = root.join(old_relative);
+    let src = root.join(&normalized);
     if !src.exists() {
         return Err(format!("\"{old_relative}\" no longer exists"));
     }
-    let dest = root.join(&clean_name);
-    let case_only = old_relative.to_lowercase() == clean_name.to_lowercase();
+    let parent_dir = src.parent().unwrap_or(root);
+    let parent_rel = Path::new(&normalized)
+        .parent()
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+    let new_relative = if parent_rel.is_empty() {
+        clean_name.clone()
+    } else {
+        format!("{parent_rel}/{clean_name}")
+    };
+
+    if new_relative == normalized {
+        return Ok((clean_name, new_relative));
+    }
+
+    let dest = parent_dir.join(&clean_name);
+    let case_only = normalized.to_lowercase() == new_relative.to_lowercase();
     if !case_only && dest.exists() {
-        return Err(format!("An item named \"{clean_name}\" already exists on Desktop"));
+        return Err(format!("An item named \"{clean_name}\" already exists here"));
     }
     fs::rename(&src, &dest).map_err(|e| format!("Could not rename \"{old_relative}\": {e}"))?;
-    Ok(clean_name)
+    Ok((clean_name, new_relative))
 }

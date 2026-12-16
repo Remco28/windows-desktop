@@ -21,6 +21,7 @@ import {
   detachStackMembers,
   detectAndRecoverClutteredPileup,
   ensureNormalizedMetadata,
+  ensureStackTabSpacing,
   findOpenDeskSlot,
   findSpatialNeighborCard,
   getReadingOrderRange,
@@ -548,5 +549,51 @@ describe("deskStore normalized layout, ultrawide, and multi-select operations", 
 
     const meta = sampleMeta();
     expect(getTabReadingOrderIds(meta.stacks[0])).toEqual(["m1", "m2", "m3"]);
+  });
+
+  it("gives new stacks comfortable tab spacing and auto-spreads legacy cramped stacks", () => {
+    const roomy = CARD_DENSITY_DIMENSIONS.roomy;
+    const base = sampleMeta();
+    const grouped = groupLooseCardsIntoStack(base, ["a", "b"], {
+      id: "st-new",
+      color: "#3B6FD8",
+    });
+    const newStack = grouped.metadata.stacks.find((s) => s.id === "st-new")!;
+    expect(Math.abs(newStack.members[1].tabX - newStack.members[0].tabX)).toBeGreaterThanOrEqual(
+      roomy.width + 20
+    );
+
+    // Legacy 136px stride in Roomy mode (0px gap) gets auto-spread cleanly
+    const cramped: DeskMetadata = {
+      ...base,
+      stacks: [
+        {
+          ...base.stacks[0],
+          members: [
+            { cardId: "m1", dx: 0, dy: 0, zIndex: 1, tabX: 32, tabY: 72 },
+            { cardId: "m2", dx: 18, dy: 18, zIndex: 2, tabX: 168, tabY: 72 },
+          ],
+        },
+      ],
+    };
+    const fixed = ensureStackTabSpacing(cramped, "st-1", VP_1080, roomy);
+    const fixedMembers = fixed.stacks[0].members;
+    expect(fixedMembers[1].tabX - fixedMembers[0].tabX).toBe(roomy.width + 20);
+
+    // Deliberately spaced layout is left untouched
+    const custom: DeskMetadata = {
+      ...base,
+      stacks: [
+        {
+          ...base.stacks[0],
+          members: [
+            { cardId: "m1", dx: 0, dy: 0, zIndex: 1, tabX: 40, tabY: 80 },
+            { cardId: "m2", dx: 18, dy: 18, zIndex: 2, tabX: 320, tabY: 140 },
+          ],
+        },
+      ],
+    };
+    const untouched = ensureStackTabSpacing(custom, "st-1", VP_1080, roomy);
+    expect(untouched.stacks[0].members[1]).toEqual(custom.stacks[0].members[1]);
   });
 });

@@ -68,11 +68,11 @@ export function classifyCardIconFamily(extension: string): CardIconFamily {
 }
 
 /**
- * Icon-only families where Windows Shell only supplies a generic system icon
- * (e.g., yellow zipped folder) rather than real file content.
+ * Icon-only families where Windows Shell only supplies a generic system/app icon
+ * (e.g., yellow zipped folder, Excel/Calc icon, music note) rather than real file content.
  */
 export function shouldPreferCraftedIcon(family: CardIconFamily): boolean {
-  return family === "archive" || family === "audio";
+  return family === "archive" || family === "audio" || family === "sheet";
 }
 
 export function formatCompactBytes(sizeBytes?: number): string {

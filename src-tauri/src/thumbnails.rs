@@ -5,11 +5,12 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;
 
-fn cache_key(path: &Path, modified_ms: u64, cache_only: bool) -> String {
+fn cache_key(path: &Path, modified_ms: u64, cache_only: bool, thumbnail_only: bool) -> String {
     let mut hasher = Sha256::new();
+    hasher.update(b"v2:");
     hasher.update(path.to_string_lossy().as_bytes());
     hasher.update(modified_ms.to_le_bytes());
-    hasher.update([u8::from(cache_only)]);
+    hasher.update([u8::from(cache_only), u8::from(thumbnail_only)]);
     let digest = hex::encode(hasher.finalize());
     digest[..20].to_string()
 }
@@ -37,14 +38,18 @@ pub fn shell_thumbnail_data_url(
     path: &Path,
     modified_ms: u64,
     cache_only: bool,
+    thumbnail_only: bool,
 ) -> Option<String> {
     let cache_dir = persistence::thumbnail_cache_dir().ok()?;
-    let cache_file = cache_dir.join(format!("{}.png", cache_key(path, modified_ms, cache_only)));
+    let cache_file = cache_dir.join(format!(
+        "{}.png",
+        cache_key(path, modified_ms, cache_only, thumbnail_only)
+    ));
     if let Ok(cached_bytes) = fs::read(&cache_file) {
         return Some(format!("data:image/png;base64,{}", BASE64.encode(cached_bytes)));
     }
 
-    let png_bytes = extract_win32_thumbnail_png(path, 256, cache_only)?;
+    let png_bytes = extract_win32_thumbnail_png(path, 256, cache_only, thumbnail_only)?;
     let _ = fs::write(&cache_file, &png_bytes);
     Some(format!("data:image/png;base64,{}", BASE64.encode(png_bytes)))
 }
@@ -54,6 +59,7 @@ pub fn shell_thumbnail_data_url(
     _path: &Path,
     _modified_ms: u64,
     _cache_only: bool,
+    _thumbnail_only: bool,
 ) -> Option<String> {
     let _ = cache_key;
     let _ = persistence::thumbnail_cache_dir;
@@ -61,7 +67,12 @@ pub fn shell_thumbnail_data_url(
 }
 
 #[cfg(windows)]
-fn extract_win32_thumbnail_png(path: &Path, size: i32, cache_only: bool) -> Option<Vec<u8>> {
+fn extract_win32_thumbnail_png(
+    path: &Path,
+    size: i32,
+    cache_only: bool,
+    thumbnail_only: bool,
+) -> Option<Vec<u8>> {
     use image::{ImageBuffer, Rgba};
     use std::io::Cursor;
     use std::os::windows::ffi::OsStrExt;
@@ -74,7 +85,7 @@ fn extract_win32_thumbnail_png(path: &Path, size: i32, cache_only: bool) -> Opti
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
     use windows::Win32::UI::Shell::{
         IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK,
-        SIIGBF_INCACHEONLY, SIIGBF_RESIZETOFIT,
+        SIIGBF_INCACHEONLY, SIIGBF_RESIZETOFIT, SIIGBF_THUMBNAILONLY,
     };
 
     let wide: Vec<u16> = path
@@ -93,10 +104,18 @@ fn extract_win32_thumbnail_png(path: &Path, size: i32, cache_only: bool) -> Opti
 
             // For OneDrive cloud-only placeholders, SIIGBF_INCACHEONLY prevents
             // triggering unwanted cloud downloads during directory scans.
-            let flags = if cache_only {
+            // For regular files (not .lnk/.url shortcuts), SIIGBF_THUMBNAILONLY ensures
+            // Windows only returns real content previews (photos, videos, PDFs, embedded doc
+            // thumbnails) instead of blown-up generic OS app icons (e.g. Excel / Zip).
+            let base_flags = if cache_only {
                 SIIGBF_RESIZETOFIT | SIIGBF_INCACHEONLY
             } else {
                 SIIGBF_RESIZETOFIT | SIIGBF_BIGGERSIZEOK
+            };
+            let flags = if thumbnail_only {
+                base_flags | SIIGBF_THUMBNAILONLY
+            } else {
+                base_flags
             };
 
             let hbitmap = factory

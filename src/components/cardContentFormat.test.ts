@@ -53,17 +53,19 @@ Ops,87k,+1k`;
     expect(parseDelimitedCardPreview("hello", "MD")).toBeNull();
   });
 
-  it("classifies icon families and prefers crafted icons for archive & audio", () => {
+  it("classifies icon families and prefers crafted icons for archive, audio, and spreadsheets", () => {
     expect(classifyCardIconFamily("zip")).toBe("archive");
     expect(classifyCardIconFamily("MP3")).toBe("audio");
     expect(classifyCardIconFamily("mp4")).toBe("video");
     expect(classifyCardIconFamily("xlsx")).toBe("sheet");
+    expect(classifyCardIconFamily("xls")).toBe("sheet");
     expect(classifyCardIconFamily("pptx")).toBe("slide");
     expect(classifyCardIconFamily("ts")).toBe("code");
     expect(classifyCardIconFamily("xyz")).toBe("generic");
 
     expect(shouldPreferCraftedIcon("archive")).toBe(true);
     expect(shouldPreferCraftedIcon("audio")).toBe(true);
+    expect(shouldPreferCraftedIcon("sheet")).toBe(true);
     expect(shouldPreferCraftedIcon("video")).toBe(false);
   });
 

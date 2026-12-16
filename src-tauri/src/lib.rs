@@ -77,6 +77,12 @@ fn load_default_desk() -> Result<DeskSnapshotDto, String> {
 }
 
 #[tauri::command]
+fn scan_folder(relative_path: String) -> Result<Vec<desk_fs::FileEntryDto>, String> {
+    let root = resolve_desk_root()?;
+    desk_fs::scan_subfolder(&root, &relative_path)
+}
+
+#[tauri::command]
 fn save_desk_metadata(desk_id: String, metadata: Value) -> Result<(), String> {
     let path = persistence::desk_metadata_path(&desk_id)?;
     persistence::write_json_atomic(&path, &metadata)
@@ -134,15 +140,21 @@ fn open_folder_path(folder_path: String) -> Result<String, String> {
 #[serde(rename_all = "camelCase")]
 pub struct RenameResultDto {
     pub file_name: String,
+    pub relative_path: String,
     pub new_id: String,
 }
 
 #[tauri::command]
 fn rename_entry(relative_path: String, new_name: String) -> Result<RenameResultDto, String> {
     let root = resolve_desk_root()?;
-    let file_name = file_ops::rename_desk_entry(&root, &relative_path, &new_name)?;
-    let new_id = desk_fs::entry_id_for_relative_path(&file_name);
-    Ok(RenameResultDto { file_name, new_id })
+    let (file_name, new_relative_path) =
+        file_ops::rename_desk_entry(&root, &relative_path, &new_name)?;
+    let new_id = desk_fs::entry_id_for_relative_path(&new_relative_path);
+    Ok(RenameResultDto {
+        file_name,
+        relative_path: new_relative_path,
+        new_id,
+    })
 }
 
 #[tauri::command]
@@ -339,6 +351,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             load_default_desk,
+            scan_folder,
             save_desk_metadata,
             load_custom_themes,
             save_custom_themes,

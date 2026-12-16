@@ -741,6 +741,16 @@ export function moveStack(
   };
 }
 
+const DEFAULT_TAB_STRIDE_X = 160;
+const DEFAULT_TAB_STRIDE_Y = 176;
+
+function defaultStackTabSlot(idx: number): { tabX: number; tabY: number } {
+  return {
+    tabX: 32 + (idx % 6) * DEFAULT_TAB_STRIDE_X,
+    tabY: 72 + Math.floor(idx / 6) * DEFAULT_TAB_STRIDE_Y,
+  };
+}
+
 export function groupLooseCardsIntoStack(
   meta: DeskMetadata,
   cardIds: string[],
@@ -778,13 +788,14 @@ export function groupLooseCardsIntoStack(
         dy = idx * 20;
       }
     }
+    const slot = defaultStackTabSlot(idx);
     return {
       cardId,
       dx,
       dy,
       zIndex: idx + 1,
-      tabX: 32 + (idx % 6) * 136,
-      tabY: 72 + Math.floor(idx / 6) * 150,
+      tabX: slot.tabX,
+      tabY: slot.tabY,
     };
   });
 
@@ -837,13 +848,14 @@ export function addLooseCardsToStack(
   const addedMembers: StackMemberLayout[] = validIds.map((cardId, i) => {
     maxMemberZ += 1;
     const idx = existingCount + i;
+    const slot = defaultStackTabSlot(idx);
     return {
       cardId,
       dx: clamp(Math.round(baseRelDx + i * 16), -20, 88),
       dy: clamp(Math.round(baseRelDy + i * 16), -16, 88),
       zIndex: maxMemberZ,
-      tabX: 32 + (idx % 6) * 136,
-      tabY: 72 + Math.floor(idx / 6) * 150,
+      tabX: slot.tabX,
+      tabY: slot.tabY,
     };
   });
 
@@ -890,13 +902,14 @@ export function mergeStacks(
   const appended: StackMemberLayout[] = sourceOrdered.map((m, i) => {
     maxZ += 1;
     const idx = existingCount + i;
+    const slot = defaultStackTabSlot(idx);
     return {
       cardId: m.cardId,
       dx: clamp(idx * 18, 0, 88),
       dy: clamp(idx * 18, 0, 88),
       zIndex: maxZ,
-      tabX: 32 + (idx % 6) * 136,
-      tabY: 72 + Math.floor(idx / 6) * 150,
+      tabX: slot.tabX,
+      tabY: slot.tabY,
     };
   });
 
@@ -1559,6 +1572,38 @@ export function arrangeStackTabGrid(
   };
 }
 
+/**
+ * Auto-spreads a Stack Tab into a clean grid if its saved member positions are cramped
+ * or overlapping (e.g. legacy 136px stride in Roomy mode), while leaving deliberately
+ * arranged layouts untouched.
+ */
+export function ensureStackTabSpacing(
+  meta: DeskMetadata,
+  stackId: string,
+  viewport: ViewportSize,
+  dims: CardDimensions
+): DeskMetadata {
+  const stack = meta.stacks.find((s) => s.id === stackId);
+  if (!stack || stack.members.length < 2) return meta;
+
+  const minDx = dims.width + 10;
+  const minDy = dims.height + 10;
+  let cramped = false;
+
+  for (let i = 0; i < stack.members.length && !cramped; i += 1) {
+    const a = stack.members[i];
+    for (let j = i + 1; j < stack.members.length; j += 1) {
+      const b = stack.members[j];
+      if (Math.abs(a.tabX - b.tabX) < minDx && Math.abs(a.tabY - b.tabY) < minDy) {
+        cramped = true;
+        break;
+      }
+    }
+  }
+
+  return cramped ? arrangeStackTabGrid(meta, stackId, viewport, dims) : meta;
+}
+
 /** Removes one or more cards from a Stack back onto open spots on the Desk. */
 export function detachStackMembers(
   meta: DeskMetadata,
@@ -1916,13 +1961,14 @@ export function addDrawerCardToStack(
 
   const maxMemberZ = stack.members.reduce((m, item) => Math.max(m, item.zIndex), 0);
   const idx = stack.members.length;
+  const slot = defaultStackTabSlot(idx);
   const member: StackMemberLayout = {
     cardId,
     dx: clamp(idx * 20, 0, 88),
     dy: clamp(idx * 20, 0, 88),
     zIndex: maxMemberZ + 1,
-    tabX: 32 + (idx % 6) * 136,
-    tabY: 72 + Math.floor(idx / 6) * 150,
+    tabX: slot.tabX,
+    tabY: slot.tabY,
   };
 
   return {
@@ -2108,14 +2154,17 @@ export function applyAiStackPlan(
       stackPalette[(next.stacks.length + groupIdx) % stackPalette.length] ??
       "#3B6FD8";
 
-    const members: StackMemberLayout[] = matchedIds.map((cardId, idx) => ({
-      cardId,
-      dx: clamp(idx * 18, 0, 72),
-      dy: clamp(idx * 18, 0, 72),
-      zIndex: idx + 1,
-      tabX: 32 + (idx % 6) * 136,
-      tabY: 72 + Math.floor(idx / 6) * 150,
-    }));
+    const members: StackMemberLayout[] = matchedIds.map((cardId, idx) => {
+      const slot = defaultStackTabSlot(idx);
+      return {
+        cardId,
+        dx: clamp(idx * 18, 0, 72),
+        dy: clamp(idx * 18, 0, 72),
+        zIndex: idx + 1,
+        tabX: slot.tabX,
+        tabY: slot.tabY,
+      };
+    });
 
     next = {
       ...next,

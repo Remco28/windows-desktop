@@ -377,6 +377,47 @@ export class MockDeskBackend implements DeskBackend {
     return `Opened "${folderPath}" in Windows File Explorer`;
   }
 
+  async scanFolder(relativePath: string): Promise<FileEntry[]> {
+    const clean = relativePath.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    const folderName = clean.split("/").pop() || "Folder";
+    return [
+      {
+        id: `mock-${clean}-summary`,
+        fileName: `${folderName} Notes.md`,
+        relativePath: `${clean}/${folderName} Notes.md`,
+        kind: "file",
+        extension: "MD",
+        sizeBytes: 2480,
+        modifiedAtMs: Date.now() - 3_600_000,
+        isCloudOnly: false,
+        previewHeading: `${folderName} Overview`,
+        previewText: "- Review deliverables\n- Share final budget sheet\n- Archive drafts",
+        fullText: `# ${folderName} Overview\n\n- Review deliverables\n- Share final budget sheet\n- Archive drafts`,
+      },
+      {
+        id: `mock-${clean}-sheet`,
+        fileName: `${folderName} Expenses.xlsx`,
+        relativePath: `${clean}/${folderName} Expenses.xlsx`,
+        kind: "file",
+        extension: "XLSX",
+        sizeBytes: 48_120,
+        modifiedAtMs: Date.now() - 86_400_000,
+        isCloudOnly: false,
+      },
+      {
+        id: `mock-${clean}-archive`,
+        fileName: `Archive`,
+        relativePath: `${clean}/Archive`,
+        kind: "folder",
+        extension: "DIR",
+        sizeBytes: 0,
+        modifiedAtMs: Date.now() - 172_800_000,
+        isCloudOnly: false,
+        itemCount: 3,
+      },
+    ];
+  }
+
   async pickFolder(title = "Choose a folder"): Promise<string | null> {
     const picked = window.prompt(
       `${title} (example: C:\\Users\\Frank\\OneDrive\\Documents\\Archive or G:\\My Drive\\Inbox):`,
@@ -391,18 +432,24 @@ export class MockDeskBackend implements DeskBackend {
       throw new Error("Filename cannot be empty");
     }
     const target = this.entries.find((e) => e.id === entry.id);
-    if (!target) {
+    if (!target && !entry.relativePath.includes("/")) {
       throw new Error(`"${entry.fileName}" no longer exists`);
     }
-    const newId = `entry-${cleaned.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
-    target.fileName = cleaned;
-    target.relativePath = cleaned;
-    target.id = newId;
-    const dot = cleaned.lastIndexOf(".");
-    if (target.kind !== "folder" && dot > 0) {
-      target.extension = cleaned.slice(dot + 1).toUpperCase();
+    const parent = entry.relativePath.includes("/")
+      ? entry.relativePath.slice(0, entry.relativePath.lastIndexOf("/"))
+      : "";
+    const nextRel = parent ? `${parent}/${cleaned}` : cleaned;
+    const newId = `entry-${nextRel.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+    if (target) {
+      target.fileName = cleaned;
+      target.relativePath = nextRel;
+      target.id = newId;
+      const dot = cleaned.lastIndexOf(".");
+      if (target.kind !== "folder" && dot > 0) {
+        target.extension = cleaned.slice(dot + 1).toUpperCase();
+      }
     }
-    return { fileName: cleaned, newId };
+    return { fileName: cleaned, relativePath: nextRel, newId };
   }
 
   async readFileBase64(_entry: FileEntry): Promise<string | null> {

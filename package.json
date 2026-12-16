@@ -1,7 +1,7 @@
 {
   "name": "desktop-by-teamremco",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.7.0",
   "description": "Desktop by Teamremco — a calm, spatial Windows 11 desktop workbench backed by the real filesystem",
   "type": "module",
   "scripts": {

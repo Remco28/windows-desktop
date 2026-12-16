@@ -269,6 +269,12 @@ export function SettingsPopover({
                 ? "Synced live with your Desktop. Layout adapts across window sizes and ultrawide monitors."
                 : "Running in browser preview mode with mock Desktop files."}
             </p>
+            <div className="settings-version-foot">
+              <span>Desktop by Teamremco</span>
+              <span className="settings-version-tag">
+                v{typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "1.7.0"}
+              </span>
+            </div>
           </div>
         </>
       )}

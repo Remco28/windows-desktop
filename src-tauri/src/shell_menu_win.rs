@@ -293,7 +293,13 @@ mod win_impl {
             return Err("No items selected".to_string());
         }
 
-        let parent_wide = path_to_wide_z(root);
+        // Resolve the immediate parent folder so items inside subfolder tabs bind cleanly
+        // to their direct IShellFolder before GetUIObjectOf. Normalize forward slashes to
+        // backslashes for Win32 SHParseDisplayName.
+        let first_norm = relative_paths[0].replace('/', "\\");
+        let first_full = root.join(&first_norm);
+        let effective_parent = first_full.parent().unwrap_or(root);
+        let parent_wide = path_to_wide_z(effective_parent);
         let mut parent_pidl: *mut ITEMIDLIST = std::ptr::null_mut();
         SHParseDisplayName(
             PCWSTR(parent_wide.as_ptr()),
@@ -302,7 +308,7 @@ mod win_impl {
             0,
             None,
         )
-        .map_err(|e| format!("Could not resolve Desk folder in Shell: {e}"))?;
+        .map_err(|e| format!("Could not resolve folder in Shell: {e}"))?;
 
         let desktop = SHGetDesktopFolder()
             .map_err(|e| format!("SHGetDesktopFolder failed: {e}"))?;
@@ -314,7 +320,11 @@ mod win_impl {
 
         let mut child_pidls: Vec<*mut ITEMIDLIST> = Vec::with_capacity(relative_paths.len());
         for rel in relative_paths {
-            let wide = to_wide_z(rel);
+            let leaf = Path::new(rel)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| rel.clone());
+            let wide = to_wide_z(&leaf);
             let mut child_pidl: *mut ITEMIDLIST = std::ptr::null_mut();
             let mut attrs = 0u32;
             if parent_folder

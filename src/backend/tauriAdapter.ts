@@ -38,6 +38,10 @@ export class TauriDeskBackend implements DeskBackend {
     };
   }
 
+  async scanFolder(relativePath: string): Promise<FileEntry[]> {
+    return invoke<FileEntry[]>("scan_folder", { relativePath });
+  }
+
   async saveDeskMetadata(deskId: string, metadata: DeskMetadata): Promise<void> {
     await invoke("save_desk_metadata", { deskId, metadata });
   }

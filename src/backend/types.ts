@@ -146,6 +146,7 @@ export interface TransferResult {
 
 export interface RenameResult {
   fileName: string;
+  relativePath?: string;
   newId: string;
 }
 

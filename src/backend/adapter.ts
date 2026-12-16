@@ -15,6 +15,7 @@ import { TauriDeskBackend } from "./tauriAdapter";
 export interface DeskBackend {
   readonly mode: "tauri" | "mock";
   loadDefaultDesk(): Promise<DeskSnapshot>;
+  scanFolder(relativePath: string): Promise<FileEntry[]>;
   saveDeskMetadata(deskId: string, metadata: DeskMetadata): Promise<void>;
   loadCustomThemes(): Promise<DeskTheme[]>;
   saveCustomThemes(themes: DeskTheme[]): Promise<void>;

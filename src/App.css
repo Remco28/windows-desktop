@@ -35,8 +35,151 @@
   display: flex;
   align-items: center;
   gap: var(--space-1);
+  flex: 1 1 auto;
   min-width: 0;
-  overflow-x: auto;
+  overflow: visible;
+}
+
+.desk-tab-pinned {
+  flex-shrink: 0;
+}
+
+.tab-strip-dynamic {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  overflow: visible;
+}
+
+.desk-tab-item {
+  flex: 0 1 172px;
+  min-width: 104px;
+  max-width: 184px;
+}
+
+.tab-folder-icon {
+  color: var(--card-folder-front, var(--accent));
+  flex-shrink: 0;
+}
+
+.tab-overflow-wrap {
+  position: relative;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+}
+
+.tab-overflow-btn {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--chrome-border);
+  background: var(--chrome-btn-bg);
+  color: var(--chrome-ink);
+  font-family: var(--font-ui);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--duration-short) ease, border-color var(--duration-short) ease;
+}
+
+.tab-overflow-btn:hover,
+.tab-overflow-btn.is-open {
+  background: var(--surface);
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.tab-overflow-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 248px;
+  max-width: 320px;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--popover-shadow);
+  padding: 6px;
+  z-index: 650;
+}
+
+.tab-overflow-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px 6px;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 4px;
+}
+
+.tab-overflow-clear {
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-family: var(--font-ui);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+}
+
+.tab-overflow-clear:hover {
+  background: var(--accent-soft);
+}
+
+.tab-overflow-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.tab-overflow-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  font-size: var(--text-body);
+  cursor: pointer;
+}
+
+.tab-overflow-row:hover {
+  background: var(--surface-hover);
+}
+
+.tab-overflow-row.is-active {
+  background: var(--accent-soft);
+  font-weight: var(--weight-semibold);
+}
+
+.tab-overflow-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-overflow-kind {
+  font-size: var(--text-caption);
+  color: var(--muted);
+  flex-shrink: 0;
 }
 
 .desk-tab {
@@ -78,7 +221,9 @@
 }
 
 .tab-label {
-  max-width: 160px;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 150px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -142,6 +287,144 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  flex-shrink: 0;
+}
+
+/* Folder Tab View */
+.folder-tab-view {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.folder-tab-subbar {
+  position: relative;
+  top: auto;
+  left: auto;
+  right: auto;
+  margin: var(--space-3) var(--space-3) 0;
+  height: 42px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--card-shadow);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-shrink: 0;
+  z-index: 200;
+}
+
+.folder-subbar-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.folder-subbar-icon {
+  color: var(--card-folder-front, var(--accent));
+  flex-shrink: 0;
+}
+
+.folder-breadcrumbs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.folder-crumb-sep {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.folder-crumb-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-title);
+  font-weight: var(--weight-regular);
+  padding: 2px 5px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
+}
+
+.folder-crumb-btn:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
+.folder-crumb-current {
+  font-size: var(--text-title);
+  font-weight: var(--weight-semibold);
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
+}
+
+.folder-tab-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 28px 96px;
+}
+
+.folder-tab-grid {
+  display: grid;
+  gap: 20px;
+  justify-content: start;
+  align-items: start;
+}
+
+.folder-grid-slot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.folder-grid-card-wrap {
+  position: relative;
+}
+
+.folder-tab-empty {
+  height: 100%;
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-body);
+}
+
+.settings-version-foot {
+  margin-top: var(--space-3);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--text-caption);
+  color: var(--muted);
+}
+
+.settings-version-tag {
+  font-family: var(--font-mono);
+  opacity: 0.85;
 }
 
 .topbar-controls {
@@ -3497,17 +3780,23 @@
    ========================================================================== */
 [data-desk-style="studio"] .desk-topbar {
   align-items: flex-end;
-  padding-top: 6px;
+  padding-top: 8px;
   border-bottom: none;
   box-shadow: inset 0 -1px 0 var(--chrome-border);
 }
 
-[data-desk-style="studio"] .tab-strip {
+[data-desk-style="studio"] .tab-strip,
+[data-desk-style="studio"] .tab-strip-dynamic {
   align-items: flex-end;
   height: 100%;
 }
 
 [data-desk-style="studio"] .topbar-controls {
+  padding-bottom: 9px;
+}
+
+[data-desk-style="studio"] .tab-overflow-wrap {
+  align-items: center;
   padding-bottom: 6px;
 }
 
@@ -3569,7 +3858,8 @@
   border-bottom-color: var(--chrome-border);
 }
 
-[data-desk-style="blotter"] .tab-strip {
+[data-desk-style="blotter"] .tab-strip,
+[data-desk-style="blotter"] .tab-strip-dynamic {
   height: 100%;
   align-items: stretch;
 }
@@ -3685,18 +3975,24 @@
    ========================================================================== */
 [data-desk-style="blocks"] .desk-topbar {
   align-items: flex-end;
-  padding-top: 6px;
+  padding-top: 8px;
   border-bottom: none;
   box-shadow: inset 0 -2px 0 var(--chrome-border);
 }
 
-[data-desk-style="blocks"] .tab-strip {
+[data-desk-style="blocks"] .tab-strip,
+[data-desk-style="blocks"] .tab-strip-dynamic {
   align-items: flex-end;
   height: 100%;
 }
 
 [data-desk-style="blocks"] .topbar-controls {
-  padding-bottom: 5px;
+  padding-bottom: 10px;
+}
+
+[data-desk-style="blocks"] .tab-overflow-wrap {
+  align-items: center;
+  padding-bottom: 6px;
 }
 
 [data-desk-style="blocks"] .desk-tab {
@@ -3802,17 +4098,23 @@
    ========================================================================== */
 [data-desk-style="fluent"] .desk-topbar {
   align-items: flex-end;
-  padding-top: 6px;
+  padding-top: 8px;
   border-bottom: none;
   box-shadow: inset 0 -1px 0 var(--chrome-border);
 }
 
-[data-desk-style="fluent"] .tab-strip {
+[data-desk-style="fluent"] .tab-strip,
+[data-desk-style="fluent"] .tab-strip-dynamic {
   align-items: flex-end;
   height: 100%;
 }
 
 [data-desk-style="fluent"] .topbar-controls {
+  padding-bottom: 9px;
+}
+
+[data-desk-style="fluent"] .tab-overflow-wrap {
+  align-items: center;
   padding-bottom: 6px;
 }
 

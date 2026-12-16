@@ -1,7 +1,12 @@
-import { createReadStream, existsSync, mkdirSync, readdirSync, copyFileSync, statSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, copyFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
+
+const pkg = JSON.parse(
+  readFileSync(path.resolve(__dirname, "package.json"), "utf-8")
+) as { version?: string };
+const appVersion = pkg.version ?? "1.7.0";
 
 const host = process.env.TAURI_DEV_HOST;
 
@@ -78,6 +83,9 @@ function pdfjsRuntimeAssetsPlugin(): Plugin {
 
 export default defineConfig({
   plugins: [react(), pdfjsRuntimeAssetsPlugin()],
+  define: {
+    __APP_VERSION__: JSON.stringify(appVersion),
+  },
   clearScreen: false,
   server: {
     port: 1420,

@@ -1,6 +1,6 @@
 [package]
 name = "desktop-by-teamremco"
-version = "0.1.0"
+version = "1.7.0"
 description = "Desktop by Teamremco — a calm, spatial Windows 11 desktop workbench"
 authors = ["Teamremco"]
 edition = "2021"

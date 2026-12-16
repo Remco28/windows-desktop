@@ -87,8 +87,31 @@ fn extract_text_preview(path: &Path, max_bytes: usize) -> (Option<String>, Optio
 }
 
 pub fn scan_desk_directory(root: &Path) -> Result<Vec<FileEntryDto>, String> {
-    let read_dir = fs::read_dir(root)
-        .map_err(|e| format!("Could not read Desk directory {}: {e}", root.display()))?;
+    scan_directory_with_prefix(root, None)
+}
+
+pub fn scan_subfolder(root: &Path, relative_folder: &str) -> Result<Vec<FileEntryDto>, String> {
+    let normalized = relative_folder
+        .trim()
+        .replace('\\', "/")
+        .trim_matches('/')
+        .to_string();
+    if normalized.is_empty() {
+        return scan_desk_directory(root);
+    }
+    let dir = safe_child_path(root, &normalized)?;
+    if !dir.is_dir() {
+        return Err(format!("Folder \"{normalized}\" no longer exists"));
+    }
+    scan_directory_with_prefix(&dir, Some(&normalized))
+}
+
+fn scan_directory_with_prefix(
+    dir: &Path,
+    prefix: Option<&str>,
+) -> Result<Vec<FileEntryDto>, String> {
+    let read_dir = fs::read_dir(dir)
+        .map_err(|e| format!("Could not read directory {}: {e}", dir.display()))?;
 
     let mut out = Vec::new();
     for entry_res in read_dir {
@@ -100,7 +123,11 @@ pub fn scan_desk_directory(root: &Path) -> Result<Vec<FileEntryDto>, String> {
         }
         let Ok(meta) = entry.metadata() else { continue };
         let modified_at_ms = meta.modified().map(system_time_to_ms).unwrap_or(0);
-        let id = entry_id_for_relative_path(&file_name);
+        let relative_path = match prefix {
+            Some(p) if !p.is_empty() => format!("{p}/{file_name}"),
+            _ => file_name.clone(),
+        };
+        let id = entry_id_for_relative_path(&relative_path);
         let cloud_only = is_onedrive_cloud_only(&meta);
 
         if meta.is_dir() {
@@ -114,8 +141,8 @@ pub fn scan_desk_directory(root: &Path) -> Result<Vec<FileEntryDto>, String> {
             };
             out.push(FileEntryDto {
                 id,
-                file_name: file_name.clone(),
-                relative_path: file_name,
+                file_name,
+                relative_path,
                 kind: "folder".to_string(),
                 extension: "DIR".to_string(),
                 size_bytes: 0,
@@ -164,26 +191,27 @@ pub fn scan_desk_directory(root: &Path) -> Result<Vec<FileEntryDto>, String> {
             (None, None, None)
         };
 
-        // Enable real Windows icons on .lnk shortcuts too; for cloud-only files use cache-only thumbnails.
-        // Skip shell bitmaps on text files so cards & Peek render crisp selectable text instead of tiny 256px screenshots.
+        // Enable real Windows icons on .lnk/.url shortcuts; for regular files use thumbnail-only
+        // mode so Windows returns genuine visual previews (photos, videos, PDFs, embedded doc
+        // thumbs) while falling back cleanly to our crafted SVG icons instead of generic app icons.
         let thumbnail_url = if is_note || TEXT_EXTENSIONS.contains(&ext_upper.as_str()) {
             None
         } else if is_shortcut {
-            thumbnails::shell_thumbnail_data_url(&path, modified_at_ms, cloud_only)
+            thumbnails::shell_thumbnail_data_url(&path, modified_at_ms, cloud_only, false)
         } else if cloud_only {
-            thumbnails::shell_thumbnail_data_url(&path, modified_at_ms, true)
+            thumbnails::shell_thumbnail_data_url(&path, modified_at_ms, true, true)
         } else if ext_upper == "PDF" {
             // Frontend PDF.js renders crisp page-1 previews on demand; fall back to cached Shell thumb if present.
-            thumbnails::shell_thumbnail_data_url(&path, modified_at_ms, true)
+            thumbnails::shell_thumbnail_data_url(&path, modified_at_ms, true, true)
         } else {
             thumbnails::image_data_url_if_small(&path, &ext_upper)
-                .or_else(|| thumbnails::shell_thumbnail_data_url(&path, modified_at_ms, false))
+                .or_else(|| thumbnails::shell_thumbnail_data_url(&path, modified_at_ms, false, true))
         };
 
         out.push(FileEntryDto {
             id,
-            file_name: file_name.clone(),
-            relative_path: file_name,
+            file_name,
+            relative_path,
             kind: kind.to_string(),
             extension: ext_upper,
             size_bytes: meta.len(),

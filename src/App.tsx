@@ -20,7 +20,6 @@ import {
   FolderInput,
   Inbox,
   Layers,
-  Monitor,
   Pencil,
   Plus,
   Scissors,
@@ -28,7 +27,6 @@ import {
   Trash2,
   Undo2,
   Ungroup,
-  X,
 } from "lucide-react";
 import { createDeskBackend } from "./backend/adapter";
 import {
@@ -51,8 +49,15 @@ import {
   type ContextMenuQuickBar,
   type ContextMenuRow,
 } from "./components/ContextMenu";
+import { DeskTabBar, type OpenTabDescriptor } from "./components/DeskTabBar";
 import { DrawerPanel } from "./components/DrawerPanel";
 import { FilingCabinetBar } from "./components/FilingCabinetBar";
+import {
+  FolderTabView,
+  sortFolderEntries,
+  type FolderSortBy,
+  type FolderTabState,
+} from "./components/FolderTabView";
 import { PeekModal } from "./components/PeekModal";
 import { SettingsPopover } from "./components/SettingsPopover";
 import { SnoozePickerModal, SnoozedDrawer } from "./components/SnoozePopover";
@@ -82,6 +87,7 @@ import {
   detachStackMembers,
   detectAndRecoverClutteredPileup,
   ensureNormalizedMetadata,
+  ensureStackTabSpacing,
   findCardStack,
   findOpenDeskSlot,
   findSpatialNeighborCard,
@@ -160,7 +166,8 @@ interface ContextMenuState {
     | { kind: "desk" }
     | { kind: "loose-card"; cardId: string }
     | { kind: "stack"; stackId: string }
-    | { kind: "stack-member"; stackId: string; cardId: string };
+    | { kind: "stack-member"; stackId: string; cardId: string }
+    | { kind: "folder-item"; tabId: string; cardId: string };
 }
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -172,6 +179,14 @@ function isEditableElement(target: EventTarget | null): boolean {
 function isMediaElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   return target.tagName === "VIDEO" || target.tagName === "AUDIO";
+}
+
+function joinDeskPath(rootPath: string, relativePath: string): string {
+  const useBackslash = rootPath.includes("\\");
+  const sep = useBackslash ? "\\" : "/";
+  const cleanRoot = rootPath.replace(/[\\/]+$/, "");
+  const cleanRel = relativePath.replace(/^[\\/]+|[\\/]+$/g, "").replace(/[\\/]/g, sep);
+  return cleanRel ? `${cleanRoot}${sep}${cleanRel}` : cleanRoot;
 }
 
 export function App() {
@@ -224,9 +239,14 @@ export function App() {
     undoRecords?: TransferRecord[];
   } | null>(null);
 
-  // Chrome-style Stack Tabs
+  // Chrome-style Stack & Folder Tabs
   const [activeTab, setActiveTab] = useState<"desk" | string>("desk");
+  const activeTabRef = useRef<"desk" | string>(activeTab);
+  activeTabRef.current = activeTab;
   const [openTabs, setOpenTabs] = useState<string[]>([]);
+  const [folderTabs, setFolderTabs] = useState<Record<string, FolderTabState>>({});
+  const folderTabsRef = useRef<Record<string, FolderTabState>>(folderTabs);
+  folderTabsRef.current = folderTabs;
 
   // Selection, focus, clipboard & inline editing
   const [focusedStackId, setFocusedStackId] = useState<string | null>(null);
@@ -350,11 +370,16 @@ export function App() {
   }, [backend]);
 
   // Background PDF.js page-1 thumbnail renderer for local (non-cloud-only) PDFs
+  const activeFolderEntries = folderTabs[activeTab]?.entries;
   useEffect(() => {
     if (!metadata?.showPreviews) return;
     let cancelled = false;
 
-    const pdfCandidates = entries.filter(
+    const sourceEntries = activeFolderEntries
+      ? [...entries, ...activeFolderEntries]
+      : entries;
+
+    const pdfCandidates = sourceEntries.filter(
       (e) =>
         e.kind === "file" &&
         e.extension.toUpperCase() === "PDF" &&
@@ -382,7 +407,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [backend, entries, metadata?.showPreviews]);
+  }, [activeFolderEntries, backend, entries, metadata?.showPreviews]);
 
   // Live filesystem watcher subscription
   useEffect(() => {
@@ -550,21 +575,159 @@ export function App() {
     return () => window.clearInterval(id);
   }, [commitMetadata, notify]);
 
-  const openStackTab = useCallback((stackId: string) => {
-    setOpenTabs((prev) => (prev.includes(stackId) ? prev : [...prev, stackId]));
-    setActiveTab(stackId);
-    setFocusedStackId(null);
-    setStackCardsPopoverId(null);
-    setSelectedCardId(null);
-    setSelectedMulti(new Set());
-    selectionAnchorRef.current = null;
-    cursorCardIdRef.current = null;
-    setContextMenu(null);
+  const loadFolderTabEntries = useCallback(
+    async (tabId: string, folderPath: string) => {
+      setFolderTabs((prev) => {
+        const cur = prev[tabId];
+        if (!cur) return prev;
+        return {
+          ...prev,
+          [tabId]: { ...cur, loading: true, error: null },
+        };
+      });
+      try {
+        const scanned = await backend.scanFolder(folderPath);
+        setFolderTabs((prev) => {
+          const cur = prev[tabId];
+          if (!cur || cur.currentPath !== folderPath) return prev;
+          return {
+            ...prev,
+            [tabId]: { ...cur, entries: scanned, loading: false, error: null },
+          };
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Could not read folder";
+        setFolderTabs((prev) => {
+          const cur = prev[tabId];
+          if (!cur || cur.currentPath !== folderPath) return prev;
+          return {
+            ...prev,
+            [tabId]: { ...cur, loading: false, error: msg },
+          };
+        });
+      }
+    },
+    [backend]
+  );
+
+  const openStackTab = useCallback(
+    (stackId: string) => {
+      setHistory((prev) => {
+        if (!prev) return prev;
+        const spaced = ensureStackTabSpacing(
+          prev.present,
+          stackId,
+          viewportRef.current,
+          dimsRef.current
+        );
+        if (spaced === prev.present) return prev;
+        persist(spaced);
+        return replaceMetadata(prev, spaced);
+      });
+      setOpenTabs((prev) => (prev.includes(stackId) ? prev : [...prev, stackId]));
+      setActiveTab(stackId);
+      setFocusedStackId(null);
+      setStackCardsPopoverId(null);
+      setSelectedCardId(null);
+      setSelectedMulti(new Set());
+      selectionAnchorRef.current = null;
+      cursorCardIdRef.current = null;
+      setContextMenu(null);
+    },
+    [persist]
+  );
+
+  const openFolderTab = useCallback(
+    (entry: FileEntry) => {
+      const normalized = entry.relativePath.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+      const tabId = `folder:${normalized.toLowerCase()}`;
+      const label = normalized.split("/").pop() || entry.fileName;
+
+      setFolderTabs((prev) => {
+        if (prev[tabId]) return prev;
+        return {
+          ...prev,
+          [tabId]: {
+            id: tabId,
+            rootPath: normalized,
+            currentPath: normalized,
+            label,
+            entries: [],
+            loading: true,
+            error: null,
+            sortBy: "name",
+          },
+        };
+      });
+      setOpenTabs((prev) => (prev.includes(tabId) ? prev : [...prev, tabId]));
+      setActiveTab(tabId);
+      setFocusedStackId(null);
+      setStackCardsPopoverId(null);
+      setSelectedCardId(null);
+      setSelectedMulti(new Set());
+      selectionAnchorRef.current = null;
+      cursorCardIdRef.current = null;
+      setContextMenu(null);
+      void loadFolderTabEntries(tabId, folderTabsRef.current[tabId]?.currentPath ?? normalized);
+    },
+    [loadFolderTabEntries]
+  );
+
+  const navigateFolderTab = useCallback(
+    (tabId: string, nextPathRaw: string) => {
+      const normalized = nextPathRaw.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+      const label = normalized.split("/").pop() || normalized;
+      setFolderTabs((prev) => {
+        const cur = prev[tabId];
+        if (!cur) return prev;
+        return {
+          ...prev,
+          [tabId]: {
+            ...cur,
+            currentPath: normalized,
+            label,
+            loading: true,
+            error: null,
+          },
+        };
+      });
+      setSelectedCardId(null);
+      setSelectedMulti(new Set());
+      selectionAnchorRef.current = null;
+      cursorCardIdRef.current = null;
+      setContextMenu(null);
+      void loadFolderTabEntries(tabId, normalized);
+    },
+    [loadFolderTabEntries]
+  );
+
+  const closeStackTab = useCallback((tabId: string) => {
+    setOpenTabs((prev) => prev.filter((id) => id !== tabId));
+    setFolderTabs((prev) => {
+      if (!(tabId in prev)) return prev;
+      const next = { ...prev };
+      delete next[tabId];
+      return next;
+    });
+    setActiveTab((cur) => (cur === tabId ? "desk" : cur));
   }, []);
 
-  const closeStackTab = useCallback((stackId: string) => {
-    setOpenTabs((prev) => prev.filter((id) => id !== stackId));
-    setActiveTab((cur) => (cur === stackId ? "desk" : cur));
+  const closeAllTabs = useCallback(() => {
+    setOpenTabs([]);
+    setFolderTabs({});
+    setActiveTab("desk");
+    setSelectedCardId(null);
+    setSelectedMulti(new Set());
+  }, []);
+
+  const findEntryById = useCallback((cardId: string): FileEntry | undefined => {
+    const onDesk = entriesRef.current.find((item) => item.id === cardId);
+    if (onDesk) return onDesk;
+    for (const ft of Object.values(folderTabsRef.current)) {
+      const found = ft.entries.find((item) => item.id === cardId);
+      if (found) return found;
+    }
+    return undefined;
   }, []);
 
   const handleUndo = useCallback(() => {
@@ -660,23 +823,21 @@ export function App() {
 
   const handleCopyOrCutSelected = useCallback(
     async (cut: boolean, explicitEntries?: FileEntry[]) => {
-      const curEntries = entriesRef.current;
-      const byId = new Map(curEntries.map((e) => [e.id, e]));
       let targets: FileEntry[] = [];
       if (explicitEntries && explicitEntries.length > 0) {
         targets = explicitEntries;
       } else if (selectedMulti.size > 0) {
         targets = Array.from(selectedMulti)
-          .map((id) => byId.get(id))
+          .map((id) => findEntryById(id))
           .filter((e): e is FileEntry => Boolean(e));
       } else if (selectedCardId) {
-        const one = byId.get(selectedCardId);
+        const one = findEntryById(selectedCardId);
         if (one) targets = [one];
       } else if (focusedStackId && metadata) {
         const st = metadata.stacks.find((s) => s.id === focusedStackId);
         if (st) {
           targets = st.members
-            .map((m) => byId.get(m.cardId))
+            .map((m) => findEntryById(m.cardId))
             .filter((e): e is FileEntry => Boolean(e));
         }
       }
@@ -694,7 +855,7 @@ export function App() {
         notify(err instanceof Error ? err.message : "Could not access Windows clipboard");
       }
     },
-    [backend, focusedStackId, metadata, notify, selectedCardId, selectedMulti]
+    [backend, findEntryById, focusedStackId, metadata, notify, selectedCardId, selectedMulti]
   );
 
   const handlePasteFiles = useCallback(async () => {
@@ -709,14 +870,25 @@ export function App() {
   }, [backend, notify, refreshDeskSnapshot]);
 
   const handleOpenEntry = useCallback(
-    async (entry: FileEntry) => {
+    async (
+      entry: FileEntry,
+      options?: { forceExternal?: boolean; inFolderTabId?: string }
+    ) => {
       if (entry.kind === "note") {
         setEditingNoteCardId(entry.id);
         return;
       }
+      if (entry.kind === "folder" && !options?.forceExternal) {
+        if (options?.inFolderTabId) {
+          navigateFolderTab(options.inFolderTabId, entry.relativePath);
+        } else {
+          openFolderTab(entry);
+        }
+        return;
+      }
       notify(await backend.openEntry(entry));
     },
-    [backend, notify]
+    [backend, navigateFolderTab, notify, openFolderTab]
   );
 
   const handleCycleStackCard = useCallback(
@@ -737,15 +909,14 @@ export function App() {
   );
 
   const handleTrashSelectedCards = useCallback(async () => {
-    const byId = new Map(entriesRef.current.map((item) => [item.id, item]));
     let targets: FileEntry[] = [];
 
     if (selectedMulti.size > 0) {
       targets = Array.from(selectedMulti)
-        .map((id) => byId.get(id))
+        .map((id) => findEntryById(id))
         .filter((item): item is FileEntry => Boolean(item));
     } else if (selectedCardId) {
-      const single = byId.get(selectedCardId);
+      const single = findEntryById(selectedCardId);
       if (single) targets = [single];
     }
     if (targets.length === 0) return;
@@ -763,6 +934,20 @@ export function App() {
 
     const trashedSet = new Set(trashedIds);
     setEntries((prev) => prev.filter((e) => !trashedSet.has(e.id)));
+    setFolderTabs((prev) => {
+      let changed = false;
+      const next: Record<string, FolderTabState> = {};
+      for (const [id, tab] of Object.entries(prev)) {
+        const filtered = tab.entries.filter((e) => !trashedSet.has(e.id));
+        if (filtered.length !== tab.entries.length) {
+          changed = true;
+          next[id] = { ...tab, entries: filtered };
+        } else {
+          next[id] = tab;
+        }
+      }
+      return changed ? next : prev;
+    });
     commitMetadata((m) =>
       removeCardsFromDesk(m, trashedIds, viewportRef.current, dimsRef.current)
     );
@@ -778,7 +963,7 @@ export function App() {
         ? `Moved "${targets[0].fileName}" to Recycle Bin`
         : `Moved ${trashedIds.length} items to Recycle Bin`
     );
-  }, [backend, commitMetadata, notify, peekCardId, selectedCardId, selectedMulti]);
+  }, [backend, commitMetadata, findEntryById, notify, peekCardId, selectedCardId, selectedMulti]);
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -947,10 +1132,13 @@ export function App() {
           const singleId =
             selectedCardId ?? (selectedMulti.size === 1 ? Array.from(selectedMulti)[0] : null);
           if (singleId) {
-            const ent = entriesRef.current.find((item) => item.id === singleId);
+            const ent = findEntryById(singleId);
             if (ent) {
               e.preventDefault();
-              void handleOpenEntry(ent);
+              const activeFolder = folderTabsRef.current[activeTab];
+              void handleOpenEntry(ent, {
+                inFolderTabId: activeFolder ? activeFolder.id : undefined,
+              });
               return;
             }
           }
@@ -1013,7 +1201,7 @@ export function App() {
         const targetCardId =
           selectedCardId ?? (selectedMulti.size === 1 ? Array.from(selectedMulti)[0] : null);
         if (targetCardId) {
-          const entry = entriesRef.current.find((item) => item.id === targetCardId);
+          const entry = findEntryById(targetCardId);
           if (entry) {
             if (entry.kind === "note") {
               setEditingNoteCardId(entry.id);
@@ -1056,6 +1244,10 @@ export function App() {
           setFocusedStackId(null);
           setSelectedCardId(null);
           setSelectedMulti(new Set(allLooseIds));
+        } else if (folderTabsRef.current[activeTab]) {
+          const ft = folderTabsRef.current[activeTab];
+          setSelectedCardId(null);
+          setSelectedMulti(new Set(ft.entries.map((item) => item.id)));
         } else {
           const tabStack = metadata.stacks.find((s) => s.id === activeTab);
           if (tabStack) {
@@ -1142,6 +1334,7 @@ export function App() {
     drawerOpen,
     editingNoteCardId,
     editingStackId,
+    findEntryById,
     focusedStackId,
     handleCopyOrCutSelected,
     handleCycleStackCard,
@@ -1201,7 +1394,43 @@ export function App() {
       ? visibleStacks.find((s) => s.id === activeTab) ?? null
       : null;
 
-  const peekEntry = peekCardId ? entryMap.get(peekCardId) ?? null : null;
+  const activeFolderTab: FolderTabState | null =
+    activeTab !== "desk" && !activeStackTab ? folderTabs[activeTab] ?? null : null;
+
+  const openTabDescriptors: OpenTabDescriptor[] = openTabs
+    .map((tabId): OpenTabDescriptor | null => {
+      const ft = folderTabs[tabId];
+      if (ft) {
+        return {
+          kind: "folder",
+          id: ft.id,
+          rootPath: ft.rootPath,
+          currentPath: ft.currentPath,
+          label: ft.label,
+        };
+      }
+      const st = visibleStacks.find((s) => s.id === tabId);
+      if (st) {
+        return {
+          kind: "stack",
+          id: st.id,
+          stackId: st.id,
+          label: st.label,
+          color: st.color,
+        };
+      }
+      return null;
+    })
+    .filter((item): item is OpenTabDescriptor => item !== null);
+
+  const allEntryMap = new Map<string, FileEntry>(entryMap);
+  for (const ft of Object.values(folderTabs)) {
+    for (const item of ft.entries) {
+      allEntryMap.set(item.id, item);
+    }
+  }
+
+  const peekEntry = peekCardId ? allEntryMap.get(peekCardId) ?? null : null;
   const snoozePickerStack = snoozePickerStackId
     ? metadata.stacks.find((s) => s.id === snoozePickerStackId) ?? null
     : null;
@@ -1215,30 +1444,60 @@ export function App() {
 
   // ---------- Note & File Operations ----------
 
+  function removeIdsFromFolderTabs(removedSet: Set<string>) {
+    setFolderTabs((prev) => {
+      let changed = false;
+      const next: Record<string, FolderTabState> = {};
+      for (const [id, tab] of Object.entries(prev)) {
+        const filtered = tab.entries.filter((e) => !removedSet.has(e.id));
+        if (filtered.length !== tab.entries.length) {
+          changed = true;
+          next[id] = { ...tab, entries: filtered };
+        } else {
+          next[id] = tab;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }
+
   async function handleSaveNote(entryId: string, nextContent: string) {
     setEditingNoteCardId(null);
-    const target = entryMap.get(entryId);
+    const target = allEntryMap.get(entryId);
     if (!target) return;
     await backend.updateNote(target, nextContent);
-    setEntries((prev) =>
-      prev.map((e) =>
-        e.id === entryId
-          ? {
-              ...e,
-              previewText: nextContent,
-              fullText: nextContent,
-              sizeBytes: nextContent.length,
-              modifiedAtMs: Date.now(),
-            }
-          : e
-      )
-    );
+    const applyPatch = (e: FileEntry): FileEntry =>
+      e.id === entryId
+        ? {
+            ...e,
+            previewText: nextContent,
+            fullText: nextContent,
+            sizeBytes: nextContent.length,
+            modifiedAtMs: Date.now(),
+          }
+        : e;
+    setEntries((prev) => prev.map(applyPatch));
+    setFolderTabs((prev) => {
+      let changed = false;
+      const next: Record<string, FolderTabState> = {};
+      for (const [id, tab] of Object.entries(prev)) {
+        if (tab.entries.some((e) => e.id === entryId)) {
+          changed = true;
+          next[id] = { ...tab, entries: tab.entries.map(applyPatch) };
+        } else {
+          next[id] = tab;
+        }
+      }
+      return changed ? next : prev;
+    });
     notify("Saved Note");
   }
 
   async function handleTrashCard(entry: FileEntry) {
     await backend.trashEntry(entry);
+    const removedSet = new Set([entry.id]);
     setEntries((prev) => prev.filter((e) => e.id !== entry.id));
+    removeIdsFromFolderTabs(removedSet);
     commitMetadata((m) => removeCardFromDesk(m, entry.id, viewportRef.current, dimsRef.current));
     if (selectedCardId === entry.id) setSelectedCardId(null);
     if (peekCardId === entry.id) setPeekCardId(null);
@@ -1355,19 +1614,31 @@ export function App() {
             ? res.fileName.slice(dot + 1).toUpperCase()
             : entry.extension;
 
-      setEntries((prev) =>
-        prev.map((item) =>
-          item.id === entry.id
-            ? {
-                ...item,
-                id: res.newId,
-                fileName: res.fileName,
-                relativePath: res.fileName,
-                extension: nextExt,
-              }
-            : item
-        )
-      );
+      const nextRelPath = res.relativePath ?? res.fileName;
+      const patchEntry = (item: FileEntry): FileEntry =>
+        item.id === entry.id
+          ? {
+              ...item,
+              id: res.newId,
+              fileName: res.fileName,
+              relativePath: nextRelPath,
+              extension: nextExt,
+            }
+          : item;
+      setEntries((prev) => prev.map(patchEntry));
+      setFolderTabs((prev) => {
+        let changed = false;
+        const next: Record<string, FolderTabState> = {};
+        for (const [id, tab] of Object.entries(prev)) {
+          if (tab.entries.some((item) => item.id === entry.id)) {
+            changed = true;
+            next[id] = { ...tab, entries: tab.entries.map(patchEntry) };
+          } else {
+            next[id] = tab;
+          }
+        }
+        return changed ? next : prev;
+      });
       commitMetadata((m) => renameCardIdInMetadata(m, entry.id, res.newId));
       if (selectedCardId === entry.id) setSelectedCardId(res.newId);
       if (selectedMulti.has(entry.id)) {
@@ -1411,6 +1682,7 @@ export function App() {
         const movedIds = targetEntries.map((e) => e.id);
         const movedSet = new Set(movedIds);
         setEntries((prev) => prev.filter((e) => !movedSet.has(e.id)));
+        removeIdsFromFolderTabs(movedSet);
         commitMetadata((prev) =>
           removeCardsFromDesk(prev, movedIds, viewportRef.current, dimsRef.current)
         );
@@ -1439,6 +1711,10 @@ export function App() {
     try {
       const restored = await backend.undoFileTransfer(records);
       await refreshDeskSnapshot();
+      const curFolder = folderTabsRef.current[activeTabRef.current];
+      if (curFolder) {
+        void loadFolderTabEntries(curFolder.id, curFolder.currentPath);
+      }
       notify(
         restored === 1
           ? "Restored 1 item back to Desktop"
@@ -1562,6 +1838,7 @@ export function App() {
     if (trashedIds.length === 0) return;
     const trashedSet = new Set(trashedIds);
     setEntries((prev) => prev.filter((e) => !trashedSet.has(e.id)));
+    removeIdsFromFolderTabs(trashedSet);
     commitMetadata((m) =>
       removeCardsFromDesk(m, trashedIds, viewportRef.current, dimsRef.current)
     );
@@ -1573,6 +1850,121 @@ export function App() {
     });
     if (peekCardId && trashedSet.has(peekCardId)) setPeekCardId(null);
     notify(`Moved ${trashedIds.length} items to Recycle Bin`);
+  }
+
+  async function handleTrashStack(
+    stackId: string,
+    stackLabel: string,
+    stackEntries: FileEntry[]
+  ) {
+    if (stackEntries.length === 0) return;
+    closeStackTab(stackId);
+    if (focusedStackId === stackId) setFocusedStackId(null);
+    setStackCardsPopoverId(null);
+    await handleTrashCards(stackEntries);
+    notify(
+      `Moved "${stackLabel}" (${stackEntries.length} ${
+        stackEntries.length === 1 ? "item" : "items"
+      }) to Recycle Bin`
+    );
+  }
+
+  function handleFolderCardPointerDown(
+    e: ReactPointerEvent<HTMLDivElement>,
+    tab: FolderTabState,
+    entry: FileEntry
+  ) {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    setContextMenu(null);
+
+    const mod = e.ctrlKey || e.metaKey;
+    const orderedIds = sortFolderEntries(tab.entries, tab.sortBy).map((item) => item.id);
+
+    if (e.shiftKey) {
+      const anchor = selectionAnchorRef.current ?? selectedCardId ?? entry.id;
+      selectionAnchorRef.current = anchor;
+      cursorCardIdRef.current = entry.id;
+      const aIdx = orderedIds.indexOf(anchor);
+      const bIdx = orderedIds.indexOf(entry.id);
+      if (aIdx !== -1 && bIdx !== -1) {
+        const lo = Math.min(aIdx, bIdx);
+        const hi = Math.max(aIdx, bIdx);
+        const range = orderedIds.slice(lo, hi + 1);
+        setSelectedMulti(new Set(range));
+        setSelectedCardId(range.length === 1 ? range[0] : null);
+      }
+      return;
+    }
+
+    if (mod) {
+      const next = new Set(selectedMulti);
+      if (selectedCardId) next.add(selectedCardId);
+      if (next.has(entry.id)) {
+        next.delete(entry.id);
+      } else {
+        next.add(entry.id);
+      }
+      selectionAnchorRef.current = entry.id;
+      cursorCardIdRef.current = entry.id;
+      setSelectedMulti(next);
+      setSelectedCardId(next.size === 1 ? Array.from(next)[0] : null);
+      return;
+    }
+
+    const dragIds =
+      selectedMulti.size >= 2 && selectedMulti.has(entry.id)
+        ? Array.from(selectedMulti).filter((id) => tab.entries.some((item) => item.id === id))
+        : [entry.id];
+
+    if (dragIds.length === 1) {
+      setSelectedCardId(entry.id);
+      setSelectedMulti(new Set());
+      selectionAnchorRef.current = entry.id;
+      cursorCardIdRef.current = entry.id;
+    }
+
+    if (settingsRef.current.pinnedCabinets.length === 0) return;
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let moved = false;
+    let hoveredCabinetId: string | null = null;
+
+    function onMove(ev: PointerEvent) {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) > 8) {
+        moved = true;
+        setDraggingCardIds(new Set(dragIds));
+      }
+      if (!moved) return;
+      setDragModifiers({ ctrl: ev.ctrlKey || ev.metaKey, shift: ev.shiftKey });
+      hoveredCabinetId = hitTestCabinet(ev.clientX, ev.clientY);
+      setActiveCabinetId(hoveredCabinetId);
+    }
+
+    function onUp(ev: PointerEvent) {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      if (!moved) return;
+      const finalCabId = hitTestCabinet(ev.clientX, ev.clientY) ?? hoveredCabinetId;
+      setDraggingCardIds(new Set());
+      setActiveCabinetId(null);
+      if (finalCabId) {
+        const cab = settingsRef.current.pinnedCabinets.find((c) => c.id === finalCabId);
+        if (cab) {
+          const targets = dragIds
+            .map((id) => tab.entries.find((item) => item.id === id))
+            .filter((item): item is FileEntry => Boolean(item));
+          const mode: "move" | "copy" = ev.ctrlKey || ev.metaKey ? "copy" : "move";
+          void handleTransferEntries(targets, cab.path, mode, null, null);
+        }
+      }
+    }
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
   }
 
   function hitTestCabinet(
@@ -2720,7 +3112,13 @@ export function App() {
         return;
       }
       if (result === "invoked") {
-        window.setTimeout(() => void refreshDeskSnapshot(), 650);
+        window.setTimeout(() => {
+          void refreshDeskSnapshot();
+          const curFolder = folderTabsRef.current[activeTabRef.current];
+          if (curFolder) {
+            void loadFolderTabEntries(curFolder.id, curFolder.currentPath);
+          }
+        }, 650);
       } else if (result && result !== "cancelled" && result !== "rename") {
         notify(result);
       }
@@ -2733,7 +3131,8 @@ export function App() {
     e: ReactMouseEvent,
     target:
       | { kind: "loose-card"; cardId: string }
-      | { kind: "stack-member"; stackId: string; cardId: string },
+      | { kind: "stack-member"; stackId: string; cardId: string }
+      | { kind: "folder-item"; tabId: string; cardId: string },
     targetEntries: FileEntry[]
   ) {
     e.preventDefault();
@@ -3058,7 +3457,7 @@ export function App() {
           id: "open",
           label:
             entry.kind === "folder"
-              ? "Open in File Explorer"
+              ? "Open in Tab"
               : entry.kind === "note"
                 ? "Edit Note"
                 : "Open",
@@ -3067,6 +3466,17 @@ export function App() {
           disabled: hasMulti,
           onSelect: () => void handleOpenEntry(entry),
         },
+        ...(entry.kind === "folder"
+          ? [
+              {
+                kind: "item" as const,
+                id: "open-explorer-member",
+                label: "Open in File Explorer",
+                disabled: hasMulti,
+                onSelect: () => void handleOpenEntry(entry, { forceExternal: true }),
+              },
+            ]
+          : []),
         {
           kind: "item",
           id: "reveal-member",
@@ -3165,7 +3575,6 @@ export function App() {
             label: "Ungroup",
             title: "Ungroup Stack",
             icon: <Ungroup size={15} />,
-            danger: true,
             onSelect: () => {
               closeStackTab(stackId);
               commitMetadata((m) =>
@@ -3260,7 +3669,100 @@ export function App() {
             },
           ],
         },
+        { kind: "divider", id: "d-stack-danger" },
+        {
+          kind: "item",
+          id: "trash-stack",
+          label: `Move Stack to Recycle Bin (${stackEntries.length})`,
+          danger: true,
+          disabled: stackEntries.length === 0,
+          onSelect: () => void handleTrashStack(stackId, stack.label, stackEntries),
+        },
       ];
+    }
+
+    if (menu.target.kind === "folder-item") {
+      const { tabId, cardId } = menu.target;
+      const ft = folderTabs[tabId];
+      const entry = ft?.entries.find((item) => item.id === cardId);
+      if (!ft || !entry) return [];
+      const hasMulti = selectedMulti.size >= 2 && selectedMulti.has(cardId);
+      const targetEntries = hasMulti
+        ? Array.from(selectedMulti)
+            .map((id) => ft.entries.find((item) => item.id === id))
+            .filter((item): item is FileEntry => Boolean(item))
+        : [entry];
+      const countSuffix =
+        targetEntries.length > 1 ? ` (${targetEntries.length})` : "";
+      const isSingleStickyNote = targetEntries.length === 1 && entry.kind === "note";
+
+      const rows: ContextMenuRow[] = [
+        buildCardQuickActionBar(entry, targetEntries, hasMulti),
+        { kind: "divider", id: "d-folder-qb" },
+        { kind: "section", id: "sec-folder-file", label: "File" },
+        {
+          kind: "item",
+          id: "folder-open",
+          label:
+            entry.kind === "folder"
+              ? "Open Folder"
+              : entry.kind === "note"
+                ? "Edit Note"
+                : "Open",
+          bold: true,
+          shortcut: "Enter",
+          disabled: hasMulti,
+          onSelect: () => void handleOpenEntry(entry, { inFolderTabId: ft.id }),
+        },
+        ...(entry.kind === "folder"
+          ? [
+              {
+                kind: "item" as const,
+                id: "folder-open-new-tab",
+                label: "Open in New Tab",
+                disabled: hasMulti,
+                onSelect: () => openFolderTab(entry),
+              },
+              {
+                kind: "item" as const,
+                id: "folder-open-explorer",
+                label: "Open in File Explorer",
+                disabled: hasMulti,
+                onSelect: () => void handleOpenEntry(entry, { forceExternal: true }),
+              },
+            ]
+          : []),
+        {
+          kind: "item",
+          id: "folder-reveal",
+          label: "Show in File Explorer",
+          disabled: hasMulti,
+          onSelect: () => void handleRevealInExplorer(entry),
+        },
+        { kind: "divider", id: "d-folder-org" },
+        { kind: "section", id: "sec-folder-org", label: "Organize" },
+        {
+          kind: "item",
+          id: "folder-send",
+          label: `Send${countSuffix} to Folder…`,
+          children: buildSendToFolderRows(targetEntries, countSuffix),
+        },
+      ];
+
+      if (!isSingleStickyNote) {
+        rows.push(
+          { kind: "divider", id: "d-folder-win" },
+          {
+            kind: "item",
+            id: "folder-win-menu",
+            label: "Windows Menu…",
+            shortcut: "Shift+RC",
+            subtle: true,
+            onSelect: () => void handleOpenClassicShellMenu(targetEntries),
+          }
+        );
+      }
+      return rows;
     }
 
     if (menu.target.kind === "loose-card") {
@@ -3354,7 +3856,7 @@ export function App() {
           id: "open",
           label:
             entry.kind === "folder"
-              ? "Open in File Explorer"
+              ? "Open in Tab"
               : entry.kind === "note"
                 ? "Edit Note"
                 : "Open",
@@ -3363,6 +3865,17 @@ export function App() {
           disabled: canGroupMulti,
           onSelect: () => void handleOpenEntry(entry),
         },
+        ...(entry.kind === "folder"
+          ? [
+              {
+                kind: "item" as const,
+                id: "open-explorer-card",
+                label: "Open in File Explorer",
+                disabled: canGroupMulti,
+                onSelect: () => void handleOpenEntry(entry, { forceExternal: true }),
+              },
+            ]
+          : []),
         {
           kind: "item",
           id: "reveal-card",
@@ -3513,7 +4026,6 @@ export function App() {
           kind: "item",
           id: "tab-ungroup",
           label: "Ungroup Stack Back to Desk",
-          danger: true,
           onSelect: () => {
             const id = activeStackTab.id;
             const label = activeStackTab.label;
@@ -3528,10 +4040,60 @@ export function App() {
         },
         {
           kind: "item",
+          id: "tab-trash-stack",
+          label: `Move Stack to Recycle Bin (${stackEntries.length})`,
+          danger: true,
+          disabled: stackEntries.length === 0,
+          onSelect: () =>
+            void handleTrashStack(activeStackTab.id, activeStackTab.label, stackEntries),
+        },
+        {
+          kind: "item",
           id: "tab-close",
           label: "Close Stack Tab",
           shortcut: "Ctrl+W",
           onSelect: () => closeStackTab(activeStackTab.id),
+        },
+      ];
+    }
+
+    if (activeFolderTab) {
+      return [
+        { kind: "section", id: "sec-folder-tab-space", label: "Folder Tab" },
+        {
+          kind: "item",
+          id: "ftab-select-all",
+          label: `Select All (${activeFolderTab.entries.length})`,
+          shortcut: "Ctrl+A",
+          disabled: activeFolderTab.entries.length === 0,
+          onSelect: () => {
+            setSelectedCardId(null);
+            setSelectedMulti(new Set(activeFolderTab.entries.map((item) => item.id)));
+          },
+        },
+        {
+          kind: "item",
+          id: "ftab-refresh",
+          label: "Refresh Folder",
+          onSelect: () =>
+            void loadFolderTabEntries(activeFolderTab.id, activeFolderTab.currentPath),
+        },
+        {
+          kind: "item",
+          id: "ftab-explorer",
+          label: "Open in File Explorer",
+          onSelect: () => {
+            const fullPath = joinDeskPath(deskInfo!.rootPath, activeFolderTab.currentPath);
+            void backend.openFolderPath(fullPath).then(notify);
+          },
+        },
+        { kind: "divider", id: "d-ftab-close" },
+        {
+          kind: "item",
+          id: "ftab-close",
+          label: "Close Folder Tab",
+          shortcut: "Ctrl+W",
+          onSelect: () => closeStackTab(activeFolderTab.id),
         },
       ];
     }
@@ -3626,67 +4188,23 @@ export function App() {
       }}
     >
       <header className="desk-topbar">
-        <div className="tab-strip" role="tablist" aria-label="Desk Spaces">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "desk"}
-            className={`desk-tab${activeTab === "desk" ? " is-active" : ""}`}
-            onClick={() => {
-              setActiveTab("desk");
-              setSelectedMulti(new Set());
-              setSelectedCardId(null);
-            }}
-          >
-            <Monitor size={16} strokeWidth={1.65} />
-            <span>{deskInfo.label}</span>
-          </button>
-
-          {openTabs.map((stackId) => {
-            const st = visibleStacks.find((s) => s.id === stackId);
-            if (!st) return null;
-            const isCurrent = activeTab === stackId;
-            return (
-              <div
-                key={stackId}
-                role="tab"
-                aria-selected={isCurrent}
-                tabIndex={0}
-                className={`desk-tab${isCurrent ? " is-active" : ""}`}
-                onClick={() => {
-                  setActiveTab(stackId);
-                  setSelectedMulti(new Set());
-                  setSelectedCardId(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    setActiveTab(stackId);
-                    setSelectedMulti(new Set());
-                    setSelectedCardId(null);
-                  }
-                }}
-              >
-                <span
-                  className="tab-color-dot"
-                  style={{ backgroundColor: st.color }}
-                />
-                <span className="tab-label">{st.label}</span>
-                <button
-                  type="button"
-                  className="tab-close-btn"
-                  aria-label={`Close ${st.label} tab`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    closeStackTab(stackId);
-                  }}
-                >
-                  <X size={13} strokeWidth={1.8} />
-                </button>
-              </div>
-            );
-          })}
-        </div>
+        <DeskTabBar
+          deskLabel={deskInfo.label}
+          activeTab={activeTab}
+          tabs={openTabDescriptors}
+          onSelectDesk={() => {
+            setActiveTab("desk");
+            setSelectedMulti(new Set());
+            setSelectedCardId(null);
+          }}
+          onSelectTab={(tabId) => {
+            setActiveTab(tabId);
+            setSelectedMulti(new Set());
+            setSelectedCardId(null);
+          }}
+          onCloseTab={(tabId) => closeStackTab(tabId)}
+          onCloseAllTabs={closeAllTabs}
+        />
 
         <div className="topbar-controls">
           <div className="topbar-primary-group" role="group" aria-label="Workspace Destinations">
@@ -3819,7 +4337,80 @@ export function App() {
           setContextMenu({ x: e.clientX, y: e.clientY, target: { kind: "desk" } });
         }}
       >
-        {activeStackTab ? (() => {
+        {activeFolderTab ? (
+          <FolderTabView
+            tab={activeFolderTab}
+            dims={dims}
+            showPreviews={metadata.showPreviews}
+            selectedCardId={selectedCardId}
+            selectedMulti={selectedMulti}
+            draggingCardIds={draggingCardIds}
+            cutCardIds={cutCardIds}
+            pdfThumbMap={pdfThumbMap}
+            editingNoteCardId={editingNoteCardId}
+            renamingCardId={renamingCardId}
+            onNavigatePath={(nextPath) =>
+              navigateFolderTab(activeFolderTab.id, nextPath)
+            }
+            onRefresh={() =>
+              void loadFolderTabEntries(activeFolderTab.id, activeFolderTab.currentPath)
+            }
+            onChangeSort={(nextSort: FolderSortBy) =>
+              setFolderTabs((prev) => {
+                const cur = prev[activeFolderTab.id];
+                if (!cur) return prev;
+                return { ...prev, [activeFolderTab.id]: { ...cur, sortBy: nextSort } };
+              })
+            }
+            onOpenInExplorer={() => {
+              const fullPath = joinDeskPath(deskInfo.rootPath, activeFolderTab.currentPath);
+              void backend.openFolderPath(fullPath).then(notify);
+            }}
+            onBackToDesk={() => {
+              setActiveTab("desk");
+              setSelectedMulti(new Set());
+              setSelectedCardId(null);
+            }}
+            onCardPointerDown={(e, entry) =>
+              handleFolderCardPointerDown(e, activeFolderTab, entry)
+            }
+            onCardDoubleClick={(e, entry) => {
+              e.stopPropagation();
+              void handleOpenEntry(entry, { inFolderTabId: activeFolderTab.id });
+            }}
+            onCardContextMenu={(e, entry) => {
+              const useMulti =
+                selectedMulti.size >= 2 && selectedMulti.has(entry.id);
+              if (!selectedMulti.has(entry.id)) {
+                setSelectedMulti(new Set());
+                setSelectedCardId(entry.id);
+              }
+              const targetEntries = useMulti
+                ? Array.from(selectedMulti)
+                    .map((id) => activeFolderTab.entries.find((item) => item.id === id))
+                    .filter((item): item is FileEntry => Boolean(item))
+                : [entry];
+              openCardContextMenu(
+                e,
+                {
+                  kind: "folder-item",
+                  tabId: activeFolderTab.id,
+                  cardId: entry.id,
+                },
+                targetEntries
+              );
+            }}
+            onCommitNote={(entry, content) => void handleSaveNote(entry.id, content)}
+            onCancelEditNote={() => setEditingNoteCardId(null)}
+            onCommitRename={(entry, nextName) => void handleCommitRename(entry, nextName)}
+            onCancelRename={() => setRenamingCardId(null)}
+            onBackgroundPointerDown={() => {
+              setSelectedCardId(null);
+              setSelectedMulti(new Set());
+              setContextMenu(null);
+            }}
+          />
+        ) : activeStackTab ? (() => {
           const tabTopCardId = getStackTopCardId(activeStackTab);
           const tabSingleSelectedId =
             selectedCardId && activeStackTab.members.some((m) => m.cardId === selectedCardId)
