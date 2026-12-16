@@ -6,12 +6,19 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { Cloud, FileText, Folder, Globe } from "lucide-react";
+import { Cloud, Globe } from "lucide-react";
 import type { CardDimensions, FileEntry } from "../backend/types";
 import {
   HTML_PREVIEW_EXTENSIONS,
   analyzeHtmlForCardPreview,
 } from "../preview/richPreviews";
+import { FileFamilyIconArt, FolderPocketArt } from "./CardArtwork";
+import {
+  classifyCardIconFamily,
+  formatTextCardPreview,
+  parseDelimitedCardPreview,
+  shouldPreferCraftedIcon,
+} from "./cardContentFormat";
 
 export interface CardItemProps {
   entry: FileEntry;
@@ -161,6 +168,11 @@ export function CardItem({
   const thumbUrl = resolvedThumbnailUrl || entry.thumbnailUrl || null;
   const isHtmlFile =
     entry.kind === "file" && HTML_PREVIEW_EXTENSIONS.has(entry.extension.toUpperCase());
+  const iconFamily = useMemo(
+    () => classifyCardIconFamily(entry.extension),
+    [entry.extension]
+  );
+  const preferCraftedIcon = shouldPreferCraftedIcon(iconFamily);
 
   const htmlPreview = useMemo(() => {
     if (!isHtmlFile || concealed) return null;
@@ -172,6 +184,39 @@ export function CardItem({
       entry.fileName
     );
   }, [concealed, entry.fileName, entry.fullText, entry.id, entry.modifiedAtMs, entry.previewText, isHtmlFile]);
+
+  const csvPreview = useMemo(() => {
+    if (entry.kind !== "file" || concealed) return null;
+    return parseDelimitedCardPreview(entry.fullText ?? entry.previewText, entry.extension);
+  }, [concealed, entry.extension, entry.fullText, entry.kind, entry.previewText]);
+
+  const textCardPreview = useMemo(() => {
+    if (
+      entry.kind !== "file" ||
+      concealed ||
+      isHtmlFile ||
+      csvPreview !== null ||
+      (!entry.previewHeading && !entry.previewText)
+    ) {
+      return null;
+    }
+    return formatTextCardPreview(
+      entry.previewHeading,
+      entry.fullText ?? entry.previewText,
+      entry.fileName,
+      entry.extension
+    );
+  }, [
+    concealed,
+    csvPreview,
+    entry.extension,
+    entry.fileName,
+    entry.fullText,
+    entry.kind,
+    entry.previewHeading,
+    entry.previewText,
+    isHtmlFile,
+  ]);
 
   const htmlScale = Math.max(0.1, (cardWidth - 10) / 760);
 
@@ -313,17 +358,7 @@ export function CardItem({
             {concealed && entry.kind !== "folder" ? (
               <div className="preview-concealed">{entry.extension}</div>
             ) : entry.kind === "folder" ? (
-              <div className="folder-body">
-                <div className="folder-head">
-                  <Folder size={16} strokeWidth={1.65} />
-                  <span>Folder</span>
-                </div>
-                <span className="folder-sub">
-                  {typeof entry.itemCount === "number"
-                    ? `${entry.itemCount} items`
-                    : "Explorer"}
-                </span>
-              </div>
+              <FolderPocketArt itemCount={entry.itemCount} />
             ) : isHtmlFile ? (
               htmlPreview?.hasVisualBody && htmlPreview.miniSrcDoc ? (
                 <div className="html-mini-page-wrap">
@@ -351,7 +386,55 @@ export function CardItem({
                   )}
                 </div>
               )
-            ) : thumbUrl ? (
+            ) : csvPreview ? (
+              <div className="csv-card-preview">
+                <div className="doc-card-head">
+                  <span className="csv-card-title">
+                    {entry.fileName.replace(/\.(csv|tsv)$/i, "")}
+                  </span>
+                  <span className="doc-corner-mark">{entry.extension.toUpperCase()}</span>
+                </div>
+                <div className="csv-mini-table">
+                  <div className="csv-mini-row is-header">
+                    {csvPreview.headers.map((cell, idx) => (
+                      <span key={`h-${idx}`}>{cell}</span>
+                    ))}
+                  </div>
+                  {csvPreview.rows.map((row, rIdx) => (
+                    <div key={`r-${rIdx}`} className="csv-mini-row">
+                      {row.map((cell, cIdx) => (
+                        <span key={`c-${rIdx}-${cIdx}`}>{cell}</span>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : textCardPreview ? (
+              <div
+                className={`doc-preview${textCardPreview.isCode ? " is-code-preview" : ""}`}
+              >
+                <div className="doc-card-head">
+                  <div className="doc-heading">{textCardPreview.title}</div>
+                  <span className="doc-corner-mark">
+                    {entry.extension.toUpperCase().slice(0, 4)}
+                  </span>
+                </div>
+                <div className="doc-body-fade">
+                  {textCardPreview.lines.map((line, idx) =>
+                    line.isBullet ? (
+                      <div key={idx} className="doc-bullet-line">
+                        <span className="doc-bullet-dot" aria-hidden="true" />
+                        <span>{line.text}</span>
+                      </div>
+                    ) : (
+                      <div key={idx} className="doc-snippet-line">
+                        {line.text}
+                      </div>
+                    )
+                  )}
+                </div>
+              </div>
+            ) : thumbUrl && !preferCraftedIcon ? (
               <img
                 src={thumbUrl}
                 alt={entry.fileName}
@@ -360,18 +443,12 @@ export function CardItem({
               />
             ) : entry.thumbnailKind ? (
               renderSampleGraphic(entry.thumbnailKind)
-            ) : entry.previewHeading || entry.previewText ? (
-              <div className="doc-preview">
-                <div className="doc-heading">
-                  {entry.previewHeading ?? entry.fileName}
-                </div>
-                <div className="doc-snippet">{entry.previewText}</div>
-              </div>
             ) : (
-              <div className="preview-concealed">
-                <FileText size={18} strokeWidth={1.5} />
-                <span>{entry.extension}</span>
-              </div>
+              <FileFamilyIconArt
+                family={iconFamily}
+                extension={entry.extension}
+                sizeBytes={entry.sizeBytes}
+              />
             )}
           </div>
           <div className="card-footer">

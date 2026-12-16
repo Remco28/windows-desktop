@@ -47,4 +47,8 @@ All 8 starter themes live in `src/theme/presets.ts`, drive `data-desk-style` + c
 1. **Workspace triggers stay clear and informative:** `Cabinets`, `Drawer`, and `Snoozed` in the top bar keep their icon, label, and live counter across all 4 styles.
 2. **No decorative pill clutter:** Avoid turning file extensions, plain captions, or every topbar control into rounded pill badges; let typography, surface contrast, and structure do the work.
 3. **Full-bleed card previews:** Document and image previews sit edge-to-edge inside cards without nested inner card borders.
-4. **Legacy migration:** Saved layouts using older starter IDs (`warm-desk-mat`, `matte-dark`, `crisp-paper`, `drafting-slate`) automatically resolve to their new counterparts via `resolveThemeId()` while custom AI themes remain untouched.
+4. **Three-tier card visual hierarchy (v1.6):**
+   - **Content-bearing cards** (`.md`, `.txt`, `.csv`/`.tsv`, code/config): Clean padded paper surface with a quiet mono corner type mark (`MD`, `CSV`, `TXT`, etc.), stripped raw Markdown syntax, real miniature tables for CSV/TSV, and a soft bottom fade — never corner-clipped raw text or noisy colored stripes.
+   - **Info-bearing cards without visual content** (Folders): **Soft Pocket** curved thumb-notch silhouette with peeking white paper sheet and quiet `tabular-nums` item count, using a **theme-adaptive palette** (Sage & Oak in *Studio Table*, Slate & Linen in *Architect's Blotter*, Sun-Gold in *Sunlit Blocks*, Soft Fluent Gold in *Windows 11 Crisp*, with dark-adapted tones).
+   - **Icon-only cards** (Archives, Audio, Video/Office/Code fallbacks, unknown files): Cohesive bespoke SVG icon family on a softly tinted stage with quiet file-size metadata underneath.
+5. **Legacy migration:** Saved layouts using older starter IDs (`warm-desk-mat`, `matte-dark`, `crisp-paper`, `drafting-slate`) automatically resolve to their new counterparts via `resolveThemeId()` while custom AI themes remain untouched.

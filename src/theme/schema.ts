@@ -378,6 +378,128 @@ export function deriveCssVariables(theme: DeskTheme): Record<string, string> {
       ? "cubic-bezier(0.34, 1.4, 0.64, 1)"
       : "cubic-bezier(0.22, 1, 0.36, 1)";
 
+  // Theme-adaptive artwork tokens (v1.6 settled design: v15 Soft Pocket + bespoke SVG family)
+  const artPalettes: Record<
+    DeskStylePreset,
+    {
+      light: {
+        folderBack: string;
+        folderTop: string;
+        folderBot: string;
+        folderStroke: string;
+        zipTop: string;
+        zipBot: string;
+        zipStroke: string;
+        zipMetal: string;
+      };
+      dark: {
+        folderBack: string;
+        folderTop: string;
+        folderBot: string;
+        folderStroke: string;
+        zipTop: string;
+        zipBot: string;
+        zipStroke: string;
+        zipMetal: string;
+      };
+    }
+  > = {
+    studio: {
+      light: {
+        folderBack: "#7A9E84",
+        folderTop: "#E8C69C",
+        folderBot: "#D4A974",
+        folderStroke: "#9E7A4D",
+        zipTop: "#6A7585",
+        zipBot: "#4F5866",
+        zipStroke: "#3B424D",
+        zipMetal: "#E6C07B",
+      },
+      dark: {
+        folderBack: "#5B7D65",
+        folderTop: "#C7A47B",
+        folderBot: "#A88459",
+        folderStroke: "#7E603C",
+        zipTop: "#5C687A",
+        zipBot: "#424C5C",
+        zipStroke: "#2E3642",
+        zipMetal: "#E6C07B",
+      },
+    },
+    blotter: {
+      light: {
+        folderBack: "#64748B",
+        folderTop: "#DDD6C9",
+        folderBot: "#C6BCAE",
+        folderStroke: "#8F8577",
+        zipTop: "#526075",
+        zipBot: "#3B4657",
+        zipStroke: "#2A3340",
+        zipMetal: "#E2E8F0",
+      },
+      dark: {
+        folderBack: "#526278",
+        folderTop: "#9AA4B2",
+        folderBot: "#7D8796",
+        folderStroke: "#5A6370",
+        zipTop: "#4B586B",
+        zipBot: "#364050",
+        zipStroke: "#252C38",
+        zipMetal: "#CBD5E1",
+      },
+    },
+    blocks: {
+      light: {
+        folderBack: "#D99B00",
+        folderTop: "#FFD14D",
+        folderBot: "#F4B400",
+        folderStroke: "#B88100",
+        zipTop: "#FF8585",
+        zipBot: "#E85B5B",
+        zipStroke: "#C94444",
+        zipMetal: "#FFF5F5",
+      },
+      dark: {
+        folderBack: "#B88400",
+        folderTop: "#E5B940",
+        folderBot: "#C9981A",
+        folderStroke: "#946D0D",
+        zipTop: "#E37474",
+        zipBot: "#C44E4E",
+        zipStroke: "#9E3B3B",
+        zipMetal: "#FFE8E8",
+      },
+    },
+    fluent: {
+      light: {
+        folderBack: "#D4A13F",
+        folderTop: "#F8D88A",
+        folderBot: "#E6B959",
+        folderStroke: "#B88B32",
+        zipTop: "#689FD9",
+        zipBot: "#4980BD",
+        zipStroke: "#366499",
+        zipMetal: "#F0F6FC",
+      },
+      dark: {
+        folderBack: "#AF8432",
+        folderTop: "#D9B664",
+        folderBot: "#BC9440",
+        folderStroke: "#8C6B28",
+        zipTop: "#5587BE",
+        zipBot: "#3D6A9E",
+        zipStroke: "#2C4F78",
+        zipMetal: "#DCEAF7",
+      },
+    },
+  };
+
+  const art = artPalettes[stylePreset][isDarkDesk ? "dark" : "light"];
+  const cardArtBg = mixHex(colors.cardBg, colors.deskBg, isDarkDesk ? 0.35 : 0.48);
+  const cardFolderSheet = isDarkDesk ? "#E6E1D8" : "#FFFDF9";
+  const cardGenericTop = mixHex(colors.cardBg, colors.border, isDarkDesk ? 0.28 : 0.22);
+  const cardGenericBot = mixHex(colors.cardBg, colors.border, isDarkDesk ? 0.45 : 0.42);
+
   return {
     "--desk-bg": colors.deskBg,
     "--desk-pattern-color": deskPatternColor,
@@ -410,6 +532,34 @@ export function deriveCssVariables(theme: DeskTheme): Record<string, string> {
     "--font-ui": fonts[fontStyle],
     "--font-heading": displayFont,
     "--motion-ease": motionEase,
+    "--card-art-bg": cardArtBg,
+    "--card-folder-back": art.folderBack,
+    "--card-folder-top": art.folderTop,
+    "--card-folder-bot": art.folderBot,
+    "--card-folder-stroke": art.folderStroke,
+    "--card-folder-sheet": cardFolderSheet,
+    "--card-zip-top": art.zipTop,
+    "--card-zip-bot": art.zipBot,
+    "--card-zip-stroke": art.zipStroke,
+    "--card-zip-metal": art.zipMetal,
+    "--card-audio-top": isDarkDesk ? "#6E5EA8" : "#8070BF",
+    "--card-audio-bot": isDarkDesk ? "#544687" : "#6253A1",
+    "--card-audio-stroke": isDarkDesk ? "#3F3369" : "#4D3F85",
+    "--card-video-top": isDarkDesk ? "#B55D6E" : "#CC6B7D",
+    "--card-video-bot": isDarkDesk ? "#944656" : "#AD5264",
+    "--card-video-stroke": isDarkDesk ? "#733441" : "#8C3E4E",
+    "--card-sheet-top": isDarkDesk ? "#3C8567" : "#4AA37F",
+    "--card-sheet-bot": isDarkDesk ? "#2C6950" : "#358464",
+    "--card-sheet-stroke": isDarkDesk ? "#204F3C" : "#27664C",
+    "--card-slide-top": isDarkDesk ? "#BF764B" : "#D98A5B",
+    "--card-slide-bot": isDarkDesk ? "#9E5C35" : "#BA6E42",
+    "--card-slide-stroke": isDarkDesk ? "#7D4728" : "#965630",
+    "--card-doc-top": isDarkDesk ? "#4C73AD" : "#5D89C9",
+    "--card-doc-bot": isDarkDesk ? "#395A8C" : "#446EAD",
+    "--card-doc-stroke": isDarkDesk ? "#2A446B" : "#33558A",
+    "--card-generic-top": cardGenericTop,
+    "--card-generic-bot": cardGenericBot,
+    "--card-generic-stroke": colors.border,
   };
 }
 

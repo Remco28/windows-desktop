@@ -1,0 +1,78 @@
+{
+  "schema": "agent-media-rubric/v1",
+  "name": "card-icons-v2-calibrated",
+  "goal": "Evaluate real code-rendered 108x122px Desktop cards across 3 tiers: (1) Clean Paper + Quiet Mono Corner Mark content previews for Markdown/CSV/text (no loud colored bars), (2) tactile Soft Pocket Folder cards with clear item count and theme-adaptive palette, and (3) a full crafted bespoke SVG icon family for non-content files.",
+  "context_files": ["../docs/BRAND.md"],
+  "gates": [
+    {
+      "id": "no_clipped_or_broken_layout",
+      "instructions": "Is any card text awkwardly clipped against the rounded card corner or visibly broken?",
+      "fail_when": "yes",
+      "min_conf": 0.75
+    },
+    {
+      "id": "all_four_cards_legible",
+      "instructions": "Are all four cards (Folder, Markdown, CSV, ZIP) clearly legible and recognizable at this compact desktop card size?",
+      "fail_when": "no",
+      "min_conf": 0.75
+    }
+  ],
+  "axes": [
+    {
+      "id": "content_preview_appeal",
+      "weight": 2.2,
+      "type": "score",
+      "instructions": "How visually appealing, clean, and inviting are the content-bearing cards (Markdown document and CSV data table)?",
+      "criteria": [
+        "Cramped, noisy, or hard to read.",
+        "Readable but plain and unpolished.",
+        "Clean padded mini-document and tidy data table.",
+        "Crisp, calm, publication-grade mini previews you immediately want to glance at."
+      ]
+    },
+    {
+      "id": "folder_info_craft",
+      "weight": 2.2,
+      "type": "score",
+      "instructions": "How attractive, tactile, and clear is the Folder card (no visual content, displaying folder identity + '14 items' info)?",
+      "criteria": [
+        "Flat, barren, or generic placeholder.",
+        "Acceptable folder silhouette with little warmth.",
+        "Clean, warm, well-proportioned folder card with clear item count.",
+        "Delightful, tactile, grown-up folder craft that elevates the whole desktop."
+      ]
+    },
+    {
+      "id": "icon_only_craft",
+      "weight": 1.8,
+      "type": "score",
+      "instructions": "How well-crafted and polished is the icon-only ZIP archive card (where no document content exists to preview)?",
+      "criteria": [
+        "Generic wireframe or awkward clip art.",
+        "Passable icon with average proportions.",
+        "Crisp, clean bespoke archive icon with well-balanced metadata.",
+        "Refined, tactile bespoke icon that looks native to a thoughtfully designed studio app."
+      ]
+    },
+    {
+      "id": "teamremco_brand_harmony",
+      "weight": 1.8,
+      "type": "score",
+      "instructions": "How cohesive and harmonious is the 4-card family with Desktop by Team Remco ('playful but grown-up, structured but soft, calm, warm sand Studio Table')?",
+      "criteria": [
+        "Garish, clashing, or overly saturated.",
+        "Neutral and generic with weak personality.",
+        "Warm, calm, and visually unified across all 4 cards.",
+        "Effortless studio-grade harmony where every card type feels intentional and belongs together."
+      ]
+    },
+    {
+      "id": "calm_restraint",
+      "weight": 1.6,
+      "type": "noul",
+      "prefer": "yes",
+      "instructions": "Does the overall color and detail level stay calm enough (preferring clean paper with quiet mono type marks over loud accent stripes) that 20+ cards on a busy Windows desktop feel peaceful?"
+    }
+  ],
+  "compare_criteria": "Best overall 4-card desktop set for Desktop by Team Remco: crisp appealing content previews (Markdown + CSV), handsome tactile Folder with clear item count, refined bespoke ZIP icon, and calm warm studio harmony that stays peaceful across 20+ cards on a real desktop."
+}
