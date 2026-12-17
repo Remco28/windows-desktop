@@ -3613,6 +3613,13 @@ export function App() {
         { kind: "section", id: "sec-stack-org", label: "Organize" },
         {
           kind: "item",
+          id: "snooze-stack",
+          label: "Snooze Stack…",
+          bold: true,
+          onSelect: () => setSnoozePickerStackId(stackId),
+        },
+        {
+          kind: "item",
           id: "send-stack-folder",
           label: "Send Stack to Folder…",
           disabled: stackEntries.length === 0,

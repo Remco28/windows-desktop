@@ -213,8 +213,8 @@ export function StackGroup({
   }, [cardFilter, entryMap, stack.members]);
 
   // Keep focus bar and card-list popover inside viewport bounds (desktop-polish)
-  const alignFocusBarRight = pxX + 320 > viewportWidth;
-  const focusBarBelow = pxY < 76;
+  const alignFocusBarRight = pxX + 336 > viewportWidth;
+  const focusBarBelow = pxY < 72;
   const popoverFlipLeft = pxX + 292 > viewportWidth;
   const popoverFlipUp = pxY + 340 > viewportHeight;
 
@@ -273,8 +273,17 @@ export function StackGroup({
             title="Open stack in its own tab (Enter)"
             onClick={onOpenTab}
           >
-            <AppWindow size={14} strokeWidth={1.65} />
-            Open Tab
+            <AppWindow size={13} strokeWidth={1.75} />
+            Tab
+          </button>
+          <button
+            type="button"
+            className="stack-mini-btn is-snooze"
+            title="Snooze this stack for later"
+            onClick={onSnooze}
+          >
+            <AlarmClock size={13} strokeWidth={1.75} />
+            Snooze
           </button>
           <span className="toolbar-sep" />
           <div className="stack-view-seg" role="group" aria-label="Stack view mode">
@@ -348,18 +357,6 @@ export function StackGroup({
             </button>
             {moreMenuOpen && (
               <div className="stack-focus-popover stack-more-popover" role="menu">
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="stack-overflow-item"
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    onSnooze();
-                  }}
-                >
-                  <AlarmClock size={14} strokeWidth={1.65} />
-                  <span>Snooze…</span>
-                </button>
                 <button
                   type="button"
                   role="menuitem"
